@@ -59,6 +59,24 @@ pub(crate) struct SaveRequest {
     pub current: Option<usize>,
 }
 
+/// The name the portal's Save dialog starts with: the stem, as [`crate::service::dialog_file_name`] gives it,
+/// unless the suggested file (`suggested`, a full path or a name in `directory`) `exists`. Then the whole name, so
+/// the dialog asks about replacing that file as it is accepted. COSMIC's dialog returns the stem as it is; given
+/// its extension afterwards it named the existing file, and the dialog opened a second time to ask: re-exporting
+/// a file over its last export showed the Save dialog twice.
+fn portal_file_name(suggested: &str, directory: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Option<String> {
+    let path = Path::new(suggested);
+    let full = match directory {
+        _ if path.parent().is_some_and(|dir| !dir.as_os_str().is_empty()) => Some(path.to_path_buf()),
+        Some(dir) => Some(dir.join(path)),
+        None => None,
+    };
+    match full {
+        Some(full) if exists(&full) => full.file_name().map(|n| n.to_string_lossy().into_owned()),
+        _ => crate::service::dialog_file_name(suggested, true),
+    }
+}
+
 impl SaveRequest {
     /// The portal request for a Save `dialog` attached to the window `parent` names. The dialog
     /// starts on the type that lists the suggested name's extension, else the first, so a name
@@ -70,7 +88,7 @@ impl SaveRequest {
         let current = ext.and_then(|ext| dialog.filters.iter().position(|f| f.extensions.iter().any(|e| normal(e) == ext))).or(Some(0));
         Self {
             parent,
-            name: dialog.file_name.as_deref().and_then(|n| crate::service::dialog_file_name(n, true)),
+            name: dialog.file_name.as_deref().and_then(|n| portal_file_name(n, dialog.directory.as_deref(), |p| p.exists())),
             folder: dialog.directory.clone(),
             filters: dialog.filters.clone(),
             current: current.filter(|_| !dialog.filters.is_empty()),

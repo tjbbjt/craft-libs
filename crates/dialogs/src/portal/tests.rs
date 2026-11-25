@@ -27,3 +27,15 @@ fn file_uris_become_local_paths() {
     assert_eq!(file_uri_path("sftp://host/x.png"), None);
     assert_eq!(file_uri_path("file://host/x.png"), None);
 }
+
+/// The Save dialog starts with the stem of a new file, so typing over it keeps the type the dialog picks, and with
+/// the whole name of a file that exists, so the dialog itself asks whether to replace it (once, not twice).
+#[trial]
+fn an_existing_file_is_offered_by_its_whole_name() {
+    let there = |p: &Path| p == Path::new("/s/boards.pdf");
+    assert_eq!(portal_file_name("/s/boards.pdf", None, there).as_deref(), Some("boards.pdf"), "a full path that exists");
+    assert_eq!(portal_file_name("boards.pdf", Some(Path::new("/s")), there).as_deref(), Some("boards.pdf"), "a name in a folder, existing");
+    assert_eq!(portal_file_name("/s/new.pdf", None, there).as_deref(), Some("new"), "a new file: the stem");
+    assert_eq!(portal_file_name("new.pdf", Some(Path::new("/s")), there).as_deref(), Some("new"));
+    assert_eq!(portal_file_name("boards.pdf", None, |_| true).as_deref(), Some("boards"), "no folder: nothing to check");
+}
