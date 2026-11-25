@@ -117,8 +117,8 @@ fn fit_keeping_selected(natural: &[f32], selected: usize, available: f32, minimu
 ///
 /// Tabs are shown in input order up to the first one that does not fit beside the selected tab
 /// and an overflow button of `overflow_width`. The selected tab (or the final tab if `selected`
-/// is out of bounds) is always shown, in its logical place: when it lies past that run, it takes
-/// the place of the last tabs that fit. Only a selected tab wider than the strip minus the button
+/// is out of bounds) is always shown, in its logical place: when it lies past that run, the run is
+/// its neighbours instead, back from it as far as they fit and then on after it. Only a selected tab wider than the strip minus the button
 /// gets less than its natural width; its painter elides the label. A lone tab never reserves a
 /// button.
 ///
@@ -146,20 +146,40 @@ pub fn fit_whole(natural: &[f32], selected: usize, kept: &[bool], available: f32
     if let Some(keep) = keep.get_mut(selected) {
         *keep = true;
     }
-    // The kept tabs take room first, then the others; each run stops at its first tab that does not fit.
-    for kept_run in [true, false] {
-        for (i, &width) in natural.iter().enumerate() {
-            if i == selected || kept.get(i).copied().unwrap_or(false) != kept_run {
+    let is_kept = |i: usize| kept.get(i).copied().unwrap_or(false);
+    // The kept tabs take room first, in order; the run stops at its first tab that does not fit.
+    for (i, &width) in natural.iter().enumerate() {
+        if i == selected || !is_kept(i) {
+            continue;
+        }
+        if f64::from(width) > room {
+            break;
+        }
+        room -= f64::from(width);
+        keep[i] = true;
+    }
+    // Then the others, from the start when the selected tab is among the ones that fit that way. When it lies past
+    // them, the run is the selected tab's neighbours instead: back from it as far as they fit, then on after it, as
+    // Photoshop scrolls its document tabs. With ten documents of which five fit, picking the eighth from the menu
+    // shows the fourth to the eighth, not the first four and the eighth.
+    let others = |range: &mut dyn Iterator<Item = usize>, room: &mut f64, keep: &mut [bool]| {
+        for i in range {
+            if i == selected || is_kept(i) {
                 continue;
             }
-            if f64::from(width) > room {
+            if f64::from(natural[i]) > *room {
                 break;
             }
-            room -= f64::from(width);
-            if let Some(keep) = keep.get_mut(i) {
-                *keep = true;
-            }
+            *room -= f64::from(natural[i]);
+            keep[i] = true;
         }
+    };
+    let before: f64 = (0..selected).filter(|&i| !is_kept(i)).map(|i| f64::from(natural[i])).sum();
+    if before <= room {
+        others(&mut (0..natural.len()), &mut room, &mut keep);
+    } else {
+        others(&mut (0..selected).rev(), &mut room, &mut keep);
+        others(&mut (selected + 1..natural.len()), &mut room, &mut keep);
     }
     let mut shown = Vec::new();
     let mut overflow = Vec::new();
