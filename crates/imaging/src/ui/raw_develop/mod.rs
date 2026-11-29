@@ -1,7 +1,7 @@
 //! The RAW Develop workspace: a full-window editor of the Camera Raw settings over the app's develop.
 //!
 //! [`RawDevelopWorkspace`] is a [`FullWindowWorkspace`] the app opens as a `HostedWorkspace`. The window has the
-//! filmstrip at the start edge while several raws are being opened, the preview canvas with its zoom bar, and at the
+//! filmstrip across the bottom while several raws are being opened, the preview canvas with its zoom bar, and at the
 //! end edge the scope ([`RawScopeStrip`], or [`RawFloatingScope`] while it floats) over the [`RawDevelopPanel`]. The
 //! app's [`RawDevelopSource`] develops the preview; the workspace keeps the settings, their history, the scope's state
 //! and the color samplers.
@@ -339,6 +339,16 @@ impl RawDevelopWorkspace {
         self.demosaic = demosaic;
         self.current = current;
         self.diagnostic = None;
+    }
+
+    /// How many tiles the filmstrip has.
+    pub fn item_count(&self) -> usize {
+        self.filmstrip.len()
+    }
+
+    /// Adds a tile at the end of the filmstrip: a raw that joined after the workspace opened.
+    pub fn push_item(&mut self, item: RawFilmItem) {
+        self.filmstrip.push(item);
     }
 
     /// Sets the picture of filmstrip tile `index` and whether the raw is edited.
@@ -679,13 +689,19 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             ScopePanel::run_command(state, command);
                         }
                     }
-                    Row::new().fill().show(ui, |ui, _| {
-                        if show_strip {
-                            let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).show(ui);
-                            if current != w.current {
-                                picked = Some(current);
-                            }
+                    // The preview above, the filmstrip across the bottom in a row as tall as four controls.
+                    let whole = ui.available_rect_before_wrap();
+                    let strip_height = if show_strip { (ui.spacing().interact_size.y * 4.0).min(whole.height() / 3.0) } else { 0.0 };
+                    let (above, below) = whole.split_top_bottom_at_y(whole.bottom() - strip_height);
+                    if show_strip {
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
+                            let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).horizontal(true).show(ui);
+                        });
+                        if current != w.current {
+                            picked = Some(current);
                         }
+                    }
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(above), |ui| {
                         Stack::new().fill().show(ui, |ui, _| {
                             let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
                             if let Some(note) = note.clone() {
@@ -750,6 +766,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             hover = out.hover.map(|point| [point.x, point.y]);
                         });
                     });
+                    ui.advance_cursor_after_rect(whole);
                 });
                 w.view = view;
                 w.canvas = canvas_id;
