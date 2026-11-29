@@ -341,6 +341,24 @@ impl RawDevelopWorkspace {
         self.diagnostic = None;
     }
 
+    /// [`show_item`](Self::show_item) of a raw of `size` pixels. A raw of another size than the one
+    /// shown starts fitted in the view: the view of the one before lay off the new picture (a
+    /// panorama's view at 100% over a smaller raw), and the develop was asked for a sliver of it.
+    pub fn show_item_of(
+        &mut self,
+        current: usize,
+        size: PixelSize,
+        settings: RawDevelopSettings,
+        original: RawDevelopSettings,
+        demosaic: Option<Demosaic>,
+    ) {
+        if size != self.size {
+            self.size = size;
+            self.view = FullWindowView::new();
+        }
+        self.show_item(current, settings, original, demosaic);
+    }
+
     /// How many tiles the filmstrip has.
     pub fn item_count(&self) -> usize {
         self.filmstrip.len()
