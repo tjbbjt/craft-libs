@@ -148,7 +148,7 @@ impl<'a> RawFilmstrip<'a> {
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                         let selected = index == at;
                         let name = if item.edited { format!("{}, {}", item.name, words.edited.as_str()) } else { item.name.clone() };
-                        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, &name));
+                        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
                         if ui.is_rect_visible(rect) {
                             let visuals = ui.style().interact_selectable(&response, selected);
                             let painter = ui.painter_at(rect);
