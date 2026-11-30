@@ -38,8 +38,9 @@ use craft_ui::dialog::{
     DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
     FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
 };
-use craft_ui::display::Text;
+use craft_ui::display::{Picture, Text};
 use craft_ui::layout_components::{Row, Stack};
+use craft_ui::list::ThumbAspect;
 use craft_ui::primitives::Checker;
 use craft_ui::runtime::commands::{CommandSet as _, Commands as _, FirePhase};
 use craft_ui::runtime::env::{Env, Label};
@@ -208,6 +209,25 @@ pub struct RawDevelopResult {
     pub picked: Vec<usize>,
 }
 
+/// A picture shown in place of a raw that is still on its way, such as the camera's own preview
+/// inside the raw file: the canvas shows it fitted, named by its label, and the settings wait
+/// until the app shows the raw itself ([`RawDevelopWorkspace::show_item`] puts it away).
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct RawStandIn {
+    /// The picture, as a texture the app keeps alive while it is shown.
+    pub picture: egui::load::SizedTexture,
+    /// What it is, for the zoom bar's note and a screen reader: "Camera preview of IMG_0004.CR3".
+    pub label: Label,
+}
+
+impl RawStandIn {
+    /// `picture`, named `label`.
+    pub fn new(picture: egui::load::SizedTexture, label: impl Into<Label>) -> Self {
+        Self { picture, label: label.into() }
+    }
+}
+
 /// The tool the canvas runs; the Hand tool is the canvas's own navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum RawTool {
@@ -260,6 +280,7 @@ pub struct RawDevelopWorkspace {
     filmstrip: Vec<RawFilmItem>,
     current: usize,
     picks: FilmPicks,
+    stand_in: Option<RawStandIn>,
     navigation: NavigationOptions,
     checkerboard: Option<Checker>,
     view: FullWindowView,
@@ -299,6 +320,7 @@ impl RawDevelopWorkspace {
             demosaic: open.demosaic,
             filmstrip: open.filmstrip,
             picks: FilmPicks::one(open.current),
+            stand_in: None,
             current: open.current,
             navigation: open.navigation,
             checkerboard: open.checkerboard,
@@ -343,7 +365,19 @@ impl RawDevelopWorkspace {
         self.demosaic = demosaic;
         self.current = current;
         self.picks.keep(current);
+        self.stand_in = None;
         self.diagnostic = None;
+    }
+
+    /// Shows `stand_in` in place of the preview, or the preview again with `None`. While a stand-in
+    /// shows, the settings can't be changed: they would be the raw's still shown.
+    pub fn set_stand_in(&mut self, stand_in: Option<RawStandIn>) {
+        self.stand_in = stand_in;
+    }
+
+    /// The picture shown in place of the preview, if any.
+    pub fn stand_in(&self) -> Option<&RawStandIn> {
+        self.stand_in.as_ref()
     }
 
     /// [`show_item`](Self::show_item) of a raw of `size` pixels. A raw of another size than the one
@@ -603,7 +637,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let original = w.original.clone();
                 let (before, floating_now) = (w.before, w.floating);
                 let (at, has_selection) = (w.hover, source.has_selection());
+                let standing_in = w.stand_in.is_some();
                 FullWindowSide::new(words.settings.clone()).show(ui, |ui, _| {
+                    if standing_in {
+                        ui.disable();
+                    }
                     let mut floating = floating_now;
                     if let Some(state) = w.scope.as_mut()
                         && !floating_now
@@ -683,7 +721,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     w.last_done = Some((done.timing, done.backend.clone()));
                 }
                 let progress = FullWindowStatus::of(&status).progress();
-                let note: Option<Label> = w.status.clone().or_else(|| {
+                let stand_in = w.stand_in.clone();
+                let note: Option<Label> = stand_in.as_ref().map(|s| s.label.clone()).or_else(|| w.status.clone()).or_else(|| {
                     w.last_done.as_ref().map(|(timing, backend)| {
                         let milliseconds = timing.as_millis().to_string();
                         match backend {
@@ -742,6 +781,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 bar = bar.note(note);
                             }
                             bar.show(ui);
+                            if let Some(stand_in) = &stand_in {
+                                show_stand_in(ui, stand_in);
+                                return;
+                            }
                             if let Some(readouts) = &readouts {
                                 Row::new().show(ui, |ui, _| {
                                     for readout in readouts.iter() {
@@ -878,6 +921,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
             }
+            let stand_in = self.stand_in.as_ref().map_or(serde_json::Value::Null, |s| serde_json::Value::from(s.label.as_str()));
+            map.insert("standIn".to_owned(), stand_in);
             let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
             map.insert("view".to_owned(), view);
             let scope = self.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
@@ -961,6 +1006,22 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         self.settings.validate_changes(&self.stored).ok()?;
         Some(self.result(self.target.accept()))
     }
+}
+
+/// Draws `stand_in` fitted in the space left, centred, at its own aspect: an image named by its label.
+fn show_stand_in(ui: &mut Ui, stand_in: &RawStandIn) {
+    let room = ui.available_rect_before_wrap();
+    let size = stand_in.picture.size;
+    if size.x <= 0.0 || size.y <= 0.0 || room.width() <= 0.0 || room.height() <= 0.0 {
+        return;
+    }
+    let scale = (room.width() / size.x).min(room.height() / size.y);
+    let fitted = egui::Rect::from_center_size(room.center(), size * scale);
+    let side = |v: f32| v.round().clamp(1.0, f32::from(u16::MAX)) as u16;
+    let id = stand_in.picture.id;
+    let whole = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    let _ = Picture::painter(stand_in.label.clone(), ThumbAspect::new(side(size.x), side(size.y)), move |cx, rect| cx.picture(id, rect, whole, 0.0))
+        .show_at(ui, fitted);
 }
 
 impl RawDevelopWorkspace {

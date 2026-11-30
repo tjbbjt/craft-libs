@@ -12,7 +12,7 @@ use craft_host::target::ShellInfo;
 use craft_imaging::raw::{Demosaic, RawDevelopSettings};
 use craft_imaging::scopes::ClippingMask;
 use craft_imaging::ui::raw_develop::{
-    RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreviewRequest, RawTarget,
+    RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreviewRequest, RawStandIn, RawTarget,
 };
 use craft_imaging::ui::scopes::{ScopeFrame, ScopeReadout};
 use craft_imaging::ui::wide_angle::PreviewDone;
@@ -382,6 +382,30 @@ fn the_filmstrip_picks_several_raws_and_open_reports_each() {
     fixture.click(&open_button).idle(4);
     let result = host.borrow_mut().take::<Hosted>().and_then(DialogResult::ok).expect("Open finishes");
     assert_eq!(result.picked, vec![1, 3, 4], "Open reports every picked raw");
+}
+
+/// A raw still on its way stands in with a picture of it: the canvas shows the picture, named by its label, the
+/// settings can't change meanwhile, and showing the raw itself puts the picture away.
+#[trial]
+fn a_stand_in_shows_in_place_of_the_preview_until_the_raw_itself_does() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let texture = fixture.ctx().load_texture("stand-in", egui::ColorImage::from_rgba_unmultiplied([30, 20], &[128; 30 * 20 * 4]), Default::default());
+    let label = "Camera preview of IMG_0002.CR3";
+    let stand_in = RawStandIn::new(egui::load::SizedTexture::from_handle(&texture), label);
+    host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_stand_in(Some(stand_in));
+    fixture.idle(4);
+    assert!(fixture.by_label(label).is_some(), "the stand-in is an image named by its label");
+    let before = exposure(&host);
+    nudge(&mut fixture, "Exposure");
+    assert_eq!(exposure(&host), before, "the settings wait for the raw itself");
+
+    show(&host, &mut fixture, 1);
+    assert!(fixture.by_label(label).is_none(), "showing the raw puts the stand-in away");
+    nudge(&mut fixture, "Exposure");
+    assert!(exposure(&host) != before, "and the settings can change again");
 }
 
 #[trial]
