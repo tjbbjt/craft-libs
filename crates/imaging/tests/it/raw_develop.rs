@@ -317,6 +317,73 @@ fn raw_develop_switches_raws_and_finishes_with_each_footer_button() {
     assert_eq!(finish(&host), Some(RawFinish::Ok));
 }
 
+fn events(host: &Rc<RefCell<DialogHost>>) -> Vec<RawDevelopEvent> {
+    host.borrow_mut().get_mut::<Hosted>().map(Hosted::take_events).unwrap_or_default()
+}
+
+fn picked(host: &Rc<RefCell<DialogHost>>) -> Vec<usize> {
+    host.borrow_mut().get_mut::<Hosted>().map(|hosted| hosted.workspace().picked().to_vec()).unwrap_or_default()
+}
+
+/// The app answers a pick as the dialog asks: it shows the raw picked. The events so far are spent.
+fn show(host: &Rc<RefCell<DialogHost>>, fixture: &mut Fixture, at: usize) {
+    let _ = events(host);
+    let settings = RawDevelopSettings::default();
+    host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().show_item(at, settings.clone(), settings, Some(Demosaic::Ahd));
+    fixture.idle(4);
+}
+
+/// ⌘/Ctrl and Shift clicks in the filmstrip pick several raws, and Open reports them all.
+#[trial]
+fn the_filmstrip_picks_several_raws_and_open_reports_each() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let names = ["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3", "IMG_0004.CR3", "IMG_0005.CR3"];
+    let open = RawDevelopOpen::new(names[0], PixelSize::new(IMAGE[0], IMAGE[1]), RawTarget::OpenRaw, RawDevelopSettings::default())
+        .demosaic(Demosaic::Ahd)
+        .filmstrip(names.into_iter().map(RawFilmItem::new).collect(), 0);
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+    fixture.idle(10);
+    let tile = |fixture: &Fixture, at: usize| fixture.by_label(names[at]).unwrap_or_else(|| panic!("tile {at}"));
+
+    let second = tile(&fixture, 1);
+    fixture.click(&second).idle(4);
+    assert!(events(&host).contains(&RawDevelopEvent::Show(1)), "a plain click shows the raw");
+    show(&host, &mut fixture, 1);
+    assert_eq!(picked(&host), vec![1], "a plain click picks one raw");
+
+    let fourth = tile(&fixture, 3);
+    fixture.hold(Modifiers::COMMAND).click(&fourth).hold(Modifiers::NONE).idle(4);
+    assert!(events(&host).contains(&RawDevelopEvent::Show(3)), "a ⌘ click shows the raw it adds");
+    show(&host, &mut fixture, 3);
+    assert_eq!(picked(&host), vec![1, 3], "a ⌘ click adds a raw to the picks");
+
+    let fifth = tile(&fixture, 4);
+    fixture.hold(Modifiers::SHIFT).click(&fifth).hold(Modifiers::NONE).idle(4);
+    show(&host, &mut fixture, 4);
+    assert_eq!(picked(&host), vec![3, 4], "a Shift click picks the run from the last raw clicked");
+
+    let second = tile(&fixture, 1);
+    fixture.hold(Modifiers::COMMAND | Modifiers::SHIFT).click(&second).hold(Modifiers::NONE).idle(4);
+    show(&host, &mut fixture, 1);
+    assert_eq!(picked(&host), vec![1, 2, 3, 4], "⌘ with Shift adds the run");
+
+    let third = tile(&fixture, 2);
+    fixture.hold(Modifiers::COMMAND).click(&third).hold(Modifiers::NONE).idle(4);
+    assert!(!events(&host).iter().any(|event| matches!(event, RawDevelopEvent::Show(_))), "taking out a raw not shown keeps the one shown");
+    assert_eq!(picked(&host), vec![1, 3, 4], "a ⌘ click on a picked raw takes it out");
+
+    let tree = fixture.tree();
+    let selected = |at: usize| tree.selected_of(tile(&fixture, at).node);
+    assert_eq!(selected(3), Some(true), "a picked tile reads as selected");
+    assert_eq!(selected(2), Some(false), "a tile taken out does not");
+
+    let open_button = fixture.by_label("Open").expect("Open");
+    fixture.click(&open_button).idle(4);
+    let result = host.borrow_mut().take::<Hosted>().and_then(DialogResult::ok).expect("Open finishes");
+    assert_eq!(result.picked, vec![1, 3, 4], "Open reports every picked raw");
+}
+
 #[trial]
 fn a_held_ok_files_its_answer_and_keeps_the_workspace_open_until_the_app_answers() {
     let host = Rc::new(RefCell::new(DialogHost::new()));

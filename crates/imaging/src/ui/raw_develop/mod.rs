@@ -52,7 +52,7 @@ use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
 pub use controls::{RawDevelopPanel, RawDevelopPanelOutput};
-pub use filmstrip::{RawFilmItem, RawFilmstrip};
+pub use filmstrip::{FilmPicks, RawFilmItem, RawFilmstrip};
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use source::{RawDevelopSource, RawPreviewRequest};
 pub use words::RawDevelopWords;
@@ -204,6 +204,8 @@ pub struct RawDevelopResult {
     pub settings: RawDevelopSettings,
     /// The demosaic, while raws are being opened.
     pub demosaic: Option<Demosaic>,
+    /// The filmstrip tiles picked to open, in order, the one shown among them: Open opens each.
+    pub picked: Vec<usize>,
 }
 
 /// The tool the canvas runs; the Hand tool is the canvas's own navigation.
@@ -257,6 +259,7 @@ pub struct RawDevelopWorkspace {
     history: EditHistory<RawDevelopSettings>,
     filmstrip: Vec<RawFilmItem>,
     current: usize,
+    picks: FilmPicks,
     navigation: NavigationOptions,
     checkerboard: Option<Checker>,
     view: FullWindowView,
@@ -295,6 +298,7 @@ impl RawDevelopWorkspace {
             original: open.original,
             demosaic: open.demosaic,
             filmstrip: open.filmstrip,
+            picks: FilmPicks::one(open.current),
             current: open.current,
             navigation: open.navigation,
             checkerboard: open.checkerboard,
@@ -338,6 +342,7 @@ impl RawDevelopWorkspace {
         self.original = original;
         self.demosaic = demosaic;
         self.current = current;
+        self.picks.keep(current);
         self.diagnostic = None;
     }
 
@@ -362,6 +367,16 @@ impl RawDevelopWorkspace {
     /// How many tiles the filmstrip has.
     pub fn item_count(&self) -> usize {
         self.filmstrip.len()
+    }
+
+    /// The filmstrip tiles picked to open, in order, the one shown among them.
+    pub fn picked(&self) -> &[usize] {
+        self.picks.chosen()
+    }
+
+    /// Picks the tiles `tiles` to open, the one shown staying among them.
+    pub fn pick(&mut self, tiles: impl IntoIterator<Item = usize>) {
+        self.picks.set(tiles, self.current, self.filmstrip.len());
     }
 
     /// Adds a tile at the end of the filmstrip: a raw that joined after the workspace opened.
@@ -431,7 +446,7 @@ impl RawDevelopWorkspace {
 
     /// The result the button `finish` answers.
     fn result(&self, finish: RawFinish) -> RawDevelopResult {
-        RawDevelopResult { finish, settings: self.settings.clone(), demosaic: self.demosaic }
+        RawDevelopResult { finish, settings: self.settings.clone(), demosaic: self.demosaic, picked: self.picks.chosen().to_vec() }
     }
 
     /// The part of the picture the preview shows, in document pixels, and the zoom (screen pixels per document
@@ -697,6 +712,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let tool = w.tool;
                 let show_strip = w.filmstrip.len() > 1;
                 let mut current = w.current;
+                let mut picks = w.picks.clone();
                 let mut picked = None;
                 let mut hover = None;
                 let mut canvas_id = None;
@@ -713,7 +729,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     let (above, below) = whole.split_top_bottom_at_y(whole.bottom() - strip_height);
                     if show_strip {
                         ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-                            let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).horizontal(true).show(ui);
+                            let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).horizontal(true).picks(&mut picks).show(ui);
                         });
                         if current != w.current {
                             picked = Some(current);
@@ -786,6 +802,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     });
                     ui.advance_cursor_after_rect(whole);
                 });
+                w.picks = picks;
                 w.view = view;
                 w.canvas = canvas_id;
                 w.hover = hover;
@@ -858,6 +875,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         if let serde_json::Value::Object(map) = &mut fields {
             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
+            if self.filmstrip.len() > 1 {
+                map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
+            }
             let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
             map.insert("view".to_owned(), view);
             let scope = self.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
@@ -904,6 +924,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 Ok(())
             }
+            "picked" => self.set_picked(field, &value),
             "before" => {
                 self.before = flag(field, &value)?;
                 Ok(())
@@ -943,6 +964,25 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
 }
 
 impl RawDevelopWorkspace {
+    /// The automation's `picked`: the tile indices to open, or `"all"`. Refused with one raw, or with a tile the
+    /// filmstrip does not have.
+    fn set_picked(&mut self, field: &str, value: &serde_json::Value) -> Result<(), String> {
+        let len = self.filmstrip.len();
+        if len < 2 {
+            return Err(FieldRefusal::Inactive.message(field));
+        }
+        let tiles: Vec<usize> = if value.as_str() == Some("all") {
+            (0..len).collect()
+        } else {
+            serde_json::from_value(value.clone()).map_err(|_| FieldRefusal::Rejects(value).message(field))?
+        };
+        if tiles.is_empty() || tiles.iter().any(|at| *at >= len) {
+            return Err(FieldRefusal::Rejects(value).message(field));
+        }
+        self.pick(tiles);
+        Ok(())
+    }
+
     /// The label of the default footer button: OK for a filter, Open for raws being opened.
     fn target_label(&self, words: &RawDevelopWords, common: &CommonWords) -> Label {
         match self.target {

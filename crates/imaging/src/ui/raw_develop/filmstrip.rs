@@ -33,6 +33,100 @@ impl RawFilmItem {
     }
 }
 
+/// The raws picked to open together, by tile index: never empty, and always holding the raw shown. A plain click
+/// picks one tile, a ⌘ or Ctrl click adds a tile or takes it out, a Shift click picks the run from the anchor (the
+/// last tile clicked without Shift) to the tile, and ⌘ or Ctrl with Shift adds that run.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilmPicks {
+    chosen: Vec<usize>,
+    anchor: usize,
+}
+
+impl Default for FilmPicks {
+    fn default() -> Self {
+        Self::one(0)
+    }
+}
+
+impl FilmPicks {
+    /// Tile `at` alone.
+    pub fn one(at: usize) -> Self {
+        Self { chosen: vec![at], anchor: at }
+    }
+
+    /// The picked tiles, in filmstrip order.
+    pub fn chosen(&self) -> &[usize] {
+        &self.chosen
+    }
+
+    /// Whether tile `at` is picked.
+    pub fn contains(&self, at: usize) -> bool {
+        self.chosen.binary_search(&at).is_ok()
+    }
+
+    /// Picks `tiles` (those under `len`), with `current` among them; the anchor goes to `current`.
+    pub fn set(&mut self, tiles: impl IntoIterator<Item = usize>, current: usize, len: usize) {
+        self.chosen = tiles.into_iter().filter(|at| *at < len).collect();
+        self.anchor = current;
+        self.keep(current);
+    }
+
+    /// Every one of `len` tiles, `current` staying the one shown.
+    pub fn all(&mut self, current: usize, len: usize) {
+        self.set(0..len, current, len);
+    }
+
+    /// Puts `current` among the picks: a raw the app showed on its own is picked alone, as a plain click picks it.
+    pub fn keep(&mut self, current: usize) {
+        self.chosen.sort_unstable();
+        self.chosen.dedup();
+        if !self.contains(current) {
+            *self = Self::one(current);
+        }
+    }
+
+    /// A click on tile `at` with `modifiers` while `current` is shown, of `len` tiles: the tile to show next.
+    pub fn click(&mut self, at: usize, modifiers: egui::Modifiers, current: usize, len: usize) -> usize {
+        if at >= len {
+            return current;
+        }
+        let add = modifiers.command || modifiers.ctrl;
+        if modifiers.shift {
+            let anchor = self.anchor.min(len - 1);
+            let run = anchor.min(at)..=anchor.max(at);
+            if add {
+                self.chosen.extend(run);
+                self.chosen.sort_unstable();
+                self.chosen.dedup();
+            } else {
+                self.chosen = run.collect();
+            }
+            return at;
+        }
+        self.anchor = at;
+        if !add {
+            self.chosen = vec![at];
+            return at;
+        }
+        match self.chosen.binary_search(&at) {
+            // The last picked tile stays: there is always one raw to show.
+            Ok(_) if self.chosen.len() == 1 => at,
+            Ok(found) => {
+                self.chosen.remove(found);
+                if at != current {
+                    return current;
+                }
+                // The raw shown was taken out: the nearest pick after it shows, else the one before.
+                self.chosen.get(found).or_else(|| self.chosen.get(found.wrapping_sub(1))).copied().unwrap_or(current)
+            }
+            Err(slot) => {
+                self.chosen.insert(slot, at);
+                at
+            }
+        }
+    }
+}
+
 /// The tiles in order, as the grid's item source: the key of a tile is its index.
 struct Order<'a>(&'a [RawFilmItem]);
 
@@ -58,24 +152,33 @@ impl ItemSource<usize> for Order<'_> {}
 
 /// The raws' tiles, shown for more than one raw: the edited dot and the current frame. A one-column grid at the start
 /// edge, or with [`Self::horizontal`] one row of tiles across the space it is given (under the preview), scrolling
-/// sideways. A click on a tile writes its index to `current`.
+/// sideways. A click on a tile writes its index to `current`; in the row, with [`Self::picks`], ⌘ or Ctrl and Shift
+/// clicks pick several raws ([`FilmPicks`]).
 #[must_use = "show the filmstrip with `show`"]
 #[derive(Pattern)]
 pub struct RawFilmstrip<'a> {
     items: &'a [RawFilmItem],
     current: Bind<'a, usize>,
     horizontal: bool,
+    picks: Option<&'a mut FilmPicks>,
 }
 
 impl<'a> RawFilmstrip<'a> {
     /// The filmstrip over `items` with `current` picked.
     pub fn new(items: &'a [RawFilmItem], current: Bind<'a, usize>) -> Self {
-        Self { items, current, horizontal: false }
+        Self { items, current, horizontal: false, picks: None }
     }
 
     /// One row of tiles, as tall as the space given, instead of a column.
     pub fn horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
+        self
+    }
+
+    /// The raws picked to open together, which the row's ⌘, Ctrl and Shift clicks change. Without it a click picks
+    /// one raw.
+    pub fn picks(mut self, picks: &'a mut FilmPicks) -> Self {
+        self.picks = Some(picks);
         self
     }
 
@@ -128,13 +231,17 @@ impl<'a> RawFilmstrip<'a> {
     }
 
     /// The tiles in one row, each as tall as the row: the picture at its own aspect, the name under it, the edited
-    /// dot on it and the current one framed. Each tile is a selectable control named by its raw.
+    /// dot on it, the picked ones filled and the current one framed. Each tile is a selectable control named by its
+    /// raw, selected while picked.
     fn show_row(self, ui: &mut Ui) -> Response {
-        let Self { items, mut current, .. } = self;
+        let Self { items, mut current, picks, .. } = self;
+        let mut own = FilmPicks::default();
+        let picks = picks.unwrap_or(&mut own);
         let words = Env::of(ui).words::<RawDevelopWords>();
         let shown = Stack::new().label(words.filmstrip.clone()).show(ui, |ui, cx| {
             let mut bind = current.reborrow();
             let at = bind.read(cx).and_then(|held| held.same().copied()).unwrap_or(0);
+            picks.keep(at);
             let mut picked = None;
             let pad = ui.spacing().item_spacing.x;
             let name_height = ui.text_style_height(&egui::TextStyle::Small);
@@ -146,14 +253,15 @@ impl<'a> RawFilmstrip<'a> {
                         let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);
                         let size = egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad);
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-                        let selected = index == at;
+                        let is_shown = index == at;
+                        let selected = picks.contains(index);
                         let name = if item.edited { format!("{}, {}", item.name, words.edited.as_str()) } else { item.name.clone() };
                         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
                         if ui.is_rect_visible(rect) {
                             let visuals = ui.style().interact_selectable(&response, selected);
                             let painter = ui.painter_at(rect);
                             painter.rect_filled(rect, visuals.corner_radius, visuals.weak_bg_fill);
-                            if selected || response.has_focus() {
+                            if is_shown || response.has_focus() {
                                 painter.rect_stroke(rect.shrink(1.0), visuals.corner_radius, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
                             }
                             let thumb = Rect::from_min_size(rect.min + egui::vec2(pad, pad), egui::vec2(rect.width() - 2.0 * pad, thumb_height));
@@ -177,7 +285,8 @@ impl<'a> RawFilmstrip<'a> {
                             }
                         }
                         if response.clicked() {
-                            picked = Some(index);
+                            let modifiers = ui.input(|input| input.modifiers);
+                            picked = Some(picks.click(index, modifiers, at, items.len()));
                         }
                     }
                 });
