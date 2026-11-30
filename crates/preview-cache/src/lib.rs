@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use craft_develop::raster::Rgba8;
+pub use craft_develop::raster::Rgba8;
 pub use disk::{DiskCache, WriteGate, decode_jpeg, encode_jpeg, jpeg_dims};
 pub use hash::{Hash128, Hasher128, hash_bytes};
 pub use lru::{Lru, next_tick};
