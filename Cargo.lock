@@ -1885,6 +1885,7 @@ dependencies = [
  "craft-prc",
  "craft-prepress",
  "craft-press-print",
+ "craft-preview-cache",
  "craft-print",
  "craft-proof",
  "craft-proto",
@@ -3795,6 +3796,16 @@ dependencies = [
  "craft-prepress",
  "craft-print",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-preview-cache"
+version = "0.1.0"
+dependencies = [
+ "craft-develop",
+ "craft-image-codecs",
+ "log",
+ "siphasher",
 ]
 
 [[package]]

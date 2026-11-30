@@ -1,0 +1,17 @@
+[package]
+name = "craft-preview-cache"
+description = "Preview cache, moved from LightCraft: 128-bit content hashes, a cost-bounded memory LRU, a byte-bounded disk cache of JPEG previews, the two together with background writes, and a prioritized job pool."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-develop = { workspace = true }
+craft-image-codecs = { workspace = true }
+log = { workspace = true }
+siphasher = "1"

@@ -223,6 +223,9 @@ See the [release notes](CHANGELOG.md) for included functionality and known limit
   Hasselblad 3FR/FFF, Minolta MRW, Epson ERF, Mamiya MEF, Kodak DCS, Pentax PEF, Samsung SRW, Canon CR2, Nikon NEF/NRW, Panasonic RW2, Fujifilm RAF, Olympus ORF (uncompressed), Sony ARW, Canon CR3 and Canon CRW (through
   `craft-crw`) so far; demosaicing and everything after stay with the develop
   pipeline.
+- [`craft-preview-cache`](crates/preview-cache/README.md): previews of large sets of photos, from
+  LightCraft: 128-bit content hashes, a cost-bounded memory LRU, a byte-bounded JPEG disk cache, the
+  two together with background writes and generations, and a prioritized job pool.
 - [`craft-render-parity`](crates/render-parity/README.md): test support for the shared develop
   pipeline (#587): how far two renders of the same photo are apart (per-channel error, CIEDE2000,
   the worst pixel) and whether that is within a stated tolerance.

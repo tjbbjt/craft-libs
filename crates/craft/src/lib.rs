@@ -299,6 +299,8 @@ pub use craft_prc as prc;
 pub use craft_prepress as prepress;
 #[cfg(feature = "press-print")]
 pub use craft_press_print as press_print;
+#[cfg(feature = "preview-cache")]
+pub use craft_preview_cache as preview_cache;
 #[cfg(feature = "print")]
 pub use craft_print as print;
 #[cfg(feature = "proof")]

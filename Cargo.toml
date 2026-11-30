@@ -208,6 +208,7 @@ craft-raw = { path = "crates/raw" }
 craft-geom = { path = "crates/geom" }
 craft-develop = { path = "crates/develop" }
 craft-develop-model = { path = "crates/develop-model" }
+craft-preview-cache = { path = "crates/preview-cache" }
 craft-sheet = { path = "crates/sheet" }
 craft-sketch = { path = "crates/sketch" }
 craft-review = { path = "crates/review" }

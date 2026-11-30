@@ -131,6 +131,7 @@ craft-plotter = { workspace = true, optional = true }
 craft-png = { workspace = true, optional = true }
 craft-pptx = { workspace = true, optional = true }
 craft-prc = { workspace = true, optional = true }
+craft-preview-cache = { workspace = true, optional = true }
 craft-psd = { workspace = true, optional = true }
 craft-pst = { workspace = true, optional = true }
 craft-raster-codecs = { workspace = true, optional = true }
@@ -737,6 +738,8 @@ prepress = ["dep:craft-prepress"]
 prepress-flatten = ["prepress", "craft-prepress/flatten"]
 
 press-print = ["dep:craft-press-print"]
+
+preview-cache = ["dep:craft-preview-cache"]
 
 print = ["dep:craft-print"]
 
