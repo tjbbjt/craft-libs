@@ -32,6 +32,29 @@ pub struct RawDevelopPanelOutput {
     pub auto: bool,
     /// The demosaic the user picked this pass, while a raw is being opened.
     pub demosaic: Option<Demosaic>,
+    /// What the White Balance row asked for this pass.
+    pub white: Option<WhiteBalancePick>,
+}
+
+/// What the White Balance row asks of the workspace: the camera's balance, one read off the picture, or the White
+/// Balance tool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WhiteBalancePick {
+    /// As Shot: Temperature and Tint back to zero.
+    AsShot,
+    /// Auto: the picture's average made grey.
+    Auto,
+    /// The White Balance tool, to click something that should be grey.
+    Picker,
+}
+
+/// The White Balance select's entries; Custom is shown, never picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum WhiteShown {
+    AsShot,
+    Auto,
+    Custom,
 }
 
 impl Outcome for RawDevelopPanelOutput {
@@ -201,6 +224,7 @@ struct Pass {
     edit: EditEvents<RawDevelopSettings>,
     auto: bool,
     demosaic: Option<Demosaic>,
+    white: Option<WhiteBalancePick>,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -288,6 +312,26 @@ impl<'p> Rows<'p> {
         self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, style: VignetteStyle| settings.vignette_style = style));
     }
 
+    /// The White Balance row: As Shot or Custom (Auto reads it off the picture), and the White Balance tool.
+    fn white_balance(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
+        let as_shot = self.base.temperature == 0.0 && self.base.tint == 0.0;
+        let entries = [
+            Entry::new(WhiteShown::AsShot, words.white_as_shot.clone()),
+            Entry::new(WhiteShown::Auto, words.white_auto.clone()),
+            Entry::new(WhiteShown::Custom, words.white_custom.clone()),
+        ];
+        let shown = if as_shot { WhiteShown::AsShot } else { WhiteShown::Custom };
+        let events = Select::new(words.white_balance.clone(), Bind::given(shown), &entries).show(ui).events;
+        match events.value().copied() {
+            Some(WhiteShown::AsShot) if !as_shot => self.pass.white = Some(WhiteBalancePick::AsShot),
+            Some(WhiteShown::Auto) => self.pass.white = Some(WhiteBalancePick::Auto),
+            _ => {}
+        }
+        if clicked(&Button::new(words.white_picker.clone()).id_salt("white-picker").show(ui)) {
+            self.pass.white = Some(WhiteBalancePick::Picker);
+        }
+    }
+
     /// The Demosaic select of the Detail section.
     fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic) {
         let entries = [
@@ -340,6 +384,7 @@ impl<'a> RawDevelopPanel<'a> {
                 rows.table(ui, &words, LIGHT);
             });
             section(&words.section_color, "color", false).show(ui, |ui, _| {
+                rows.white_balance(ui, &words);
                 rows.table(ui, &words, COLOR);
             });
             section(&words.section_effects, "effects", false).show(ui, |ui, _| {
@@ -375,6 +420,7 @@ impl<'a> RawDevelopPanel<'a> {
             response: shown.output,
             auto: pass.auto,
             demosaic: pass.demosaic,
+            white: pass.white,
         }
     }
 }

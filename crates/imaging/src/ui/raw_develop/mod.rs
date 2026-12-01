@@ -21,6 +21,7 @@ pub(crate) mod scopes;
 mod source;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
+mod white_balance;
 mod words;
 
 use std::cell::RefCell;
@@ -52,7 +53,7 @@ use craft_ui::sections::{DialogRole, FooterButton};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
-pub use controls::{RawDevelopPanel, RawDevelopPanelOutput};
+pub use controls::{RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
 pub use filmstrip::{FilmPicks, RawFilmItem, RawFilmstrip};
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use source::{RawDevelopSource, RawPreviewRequest};
@@ -235,6 +236,8 @@ enum RawTool {
     Hand,
     Zoom,
     Sampler,
+    /// The White Balance tool: a click makes the pixel there grey.
+    WhiteBalance,
 }
 
 /// What a footer button does.
@@ -252,6 +255,10 @@ enum Action {
     Edit(Box<EditEvent<RawDevelopSettings>>),
     /// The Auto button.
     Auto,
+    /// The White Balance row.
+    White(WhiteBalancePick),
+    /// A click of the White Balance tool, at a document point.
+    WhiteAt([f64; 2]),
     /// A filmstrip pick.
     Show(usize),
     /// An undo or redo.
@@ -300,6 +307,8 @@ pub struct RawDevelopWorkspace {
     /// The Alt-drag of Exposure, Whites or Blacks that shows the clipping overlay while it lasts.
     diagnostic: Option<ClippingDiagnostic>,
     status: Option<Label>,
+    /// The last White Balance click or Auto found nothing to read: the status line says so until the next one.
+    white_unread: bool,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -338,6 +347,7 @@ impl RawDevelopWorkspace {
             sampler_cache: SamplerCache::default(),
             diagnostic: None,
             status: None,
+            white_unread: false,
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -497,7 +507,7 @@ impl RawDevelopWorkspace {
         let Some(canvas) = self.canvas else { return };
         let size = [self.size.width, self.size.height];
         match self.tool {
-            RawTool::Hand => {}
+            RawTool::Hand | RawTool::WhiteBalance => {}
             RawTool::Zoom => {
                 if let Some(zoom) = self.zoom_tool.as_mut() {
                     ToolHost::new().cancel(ctx, canvas, zoom, reason);
@@ -545,6 +555,36 @@ impl RawDevelopWorkspace {
             set_saved_value(ctx, &SCOPE_KEY, state.settings.clone());
             self.scope_written = Some(state.settings.clone());
         }
+    }
+
+    /// Temperature and Tint set to `white`, as one step named `name`.
+    fn set_white(&mut self, (temperature, tint): (f32, f32), name: Arc<str>) {
+        let mut next = self.settings.clone();
+        next.temperature = temperature;
+        next.tint = tint;
+        self.apply(next, name);
+    }
+
+    /// Does what the White Balance row asked: As Shot, Auto (a step named `name`) or the White Balance tool. False when
+    /// Auto found nothing to read.
+    fn white(&mut self, source: &dyn RawDevelopSource, pick: WhiteBalancePick, name: Arc<str>) -> bool {
+        match pick {
+            WhiteBalancePick::AsShot => self.set_white((0.0, 0.0), name),
+            WhiteBalancePick::Auto => match white_balance::auto(source, [self.size.width, self.size.height]) {
+                Some(white) => self.set_white(white, name),
+                None => return false,
+            },
+            WhiteBalancePick::Picker => self.tool = RawTool::WhiteBalance,
+        }
+        true
+    }
+
+    /// The White Balance tool's click at `at`: the pixel there made grey, as a step named `name`. False when the
+    /// picture there is clipped or too dark to read.
+    fn white_at(&mut self, source: &dyn RawDevelopSource, at: [f64; 2], name: Arc<str>) -> bool {
+        let Some(white) = white_balance::picked(source, at) else { return false };
+        self.set_white(white, name);
+        true
     }
 
     /// Runs Auto: the settings the source picks, as one step named `name`.
@@ -674,6 +714,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     if out.auto {
                         queued.push(Action::Auto);
                     }
+                    if let Some(pick) = out.white {
+                        queued.push(Action::White(pick));
+                    }
                     if let Some(next) = out.demosaic {
                         w.demosaic = Some(next);
                     }
@@ -700,6 +743,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             w.end_gesture(&ctx, CancelReason::Removed);
                             w.tool = RawTool::Sampler;
                         }
+                        (RawDevelopCommands::WhiteBalanceTool, FirePhase::Press) => {
+                            w.end_gesture(&ctx, CancelReason::Removed);
+                            w.tool = RawTool::WhiteBalance;
+                        }
                         (RawDevelopCommands::Hand, FirePhase::Press) => {
                             w.end_gesture(&ctx, CancelReason::Removed);
                             w.tool = RawTool::Hand;
@@ -722,17 +769,22 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 let progress = FullWindowStatus::of(&status).progress();
                 let stand_in = w.stand_in.clone();
-                let note: Option<Label> = stand_in.as_ref().map(|s| s.label.clone()).or_else(|| w.status.clone()).or_else(|| {
-                    w.last_done.as_ref().map(|(timing, backend)| {
-                        let milliseconds = timing.as_millis().to_string();
-                        match backend {
-                            Some(backend) => {
-                                Label::from(words.preview_ms_backend.fill(&[("n", milliseconds.as_str()), ("backend", backend.as_str())]))
+                let note: Option<Label> = stand_in
+                    .as_ref()
+                    .map(|s| s.label.clone())
+                    .or_else(|| w.status.clone())
+                    .or_else(|| w.white_unread.then(|| Label::from(words.white_unreadable.clone())))
+                    .or_else(|| {
+                        w.last_done.as_ref().map(|(timing, backend)| {
+                            let milliseconds = timing.as_millis().to_string();
+                            match backend {
+                                Some(backend) => {
+                                    Label::from(words.preview_ms_backend.fill(&[("n", milliseconds.as_str()), ("backend", backend.as_str())]))
+                                }
+                                None => Label::from(words.preview_ms.fill(&[("n", milliseconds.as_str())])),
                             }
-                            None => Label::from(words.preview_ms.fill(&[("n", milliseconds.as_str())])),
-                        }
-                    })
-                });
+                        })
+                    });
 
                 let raster: &dyn RasterSource = if w.before { source.before() } else { source.after() };
                 let state_settings = w.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();
@@ -755,6 +807,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let mut picked = None;
                 let mut hover = None;
                 let mut canvas_id = None;
+                let mut white_at = None;
 
                 Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
                     while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
@@ -828,7 +881,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 None => canvas,
                             };
                             let out = match tool {
-                                RawTool::Hand => canvas.show(ui),
+                                RawTool::Hand | RawTool::WhiteBalance => canvas.show(ui),
                                 RawTool::Zoom => {
                                     let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
                                     zoom.options = navigation;
@@ -840,6 +893,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 }
                             };
                             canvas_id = Some(out.response.id);
+                            if tool == RawTool::WhiteBalance && out.response.clicked() {
+                                white_at = out.hover.map(|point| [point.x, point.y]);
+                            }
                             hover = out.hover.map(|point| [point.x, point.y]);
                         });
                     });
@@ -852,6 +908,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 w.take_sampler_events();
                 if let Some(index) = picked {
                     actions.borrow_mut().push(Action::Show(index));
+                }
+                if let Some(at) = white_at {
+                    actions.borrow_mut().push(Action::WhiteAt(at));
                 }
 
                 // The floating scope is a child dialog of the workspace; it shows the same state the strip does.
@@ -886,6 +945,17 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             match action {
                 Action::Edit(event) => events.push(self.take_edit(*event, alt)),
                 Action::Auto => self.run_auto(source, Arc::from(words.auto.as_str())),
+                Action::White(pick) => {
+                    if pick == WhiteBalancePick::Picker {
+                        self.end_gesture(&ctx, CancelReason::Removed);
+                    }
+                    let read = self.white(source, pick, Arc::from(words.white_balance.as_str()));
+                    self.white_unread = !read;
+                }
+                Action::WhiteAt(at) => {
+                    let read = self.white_at(source, at, Arc::from(words.white_balance.as_str()));
+                    self.white_unread = !read;
+                }
                 Action::Show(index) => events.push(RawDevelopEvent::Show(index)),
                 Action::Step(_) => {}
             }
@@ -943,6 +1013,23 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     self.run_auto(source, Arc::from(words.auto.as_str()));
                 }
                 Ok(())
+            }
+            // "asShot", "auto", or a document point [x, y] to make grey.
+            "whiteBalance" => {
+                let name = Arc::from(words.white_balance.as_str());
+                let read = match &value {
+                    serde_json::Value::String(text) if text == "asShot" => self.white(source, WhiteBalancePick::AsShot, name),
+                    serde_json::Value::String(text) if text == "auto" => self.white(source, WhiteBalancePick::Auto, name),
+                    serde_json::Value::Array(point) => match point.as_slice() {
+                        [x, y] => match (x.as_f64(), y.as_f64()) {
+                            (Some(x), Some(y)) => self.white_at(source, [x, y], name),
+                            _ => return Err(FieldRefusal::Rejects(&value).message(field)),
+                        },
+                        _ => return Err(FieldRefusal::Rejects(&value).message(field)),
+                    },
+                    _ => return Err(FieldRefusal::Rejects(&value).message(field)),
+                };
+                if read { Ok(()) } else { Err(format!("{field}: {}", words.white_unreadable.as_str())) }
             }
             "undo" | "redo" => {
                 if flag(field, &value)? {

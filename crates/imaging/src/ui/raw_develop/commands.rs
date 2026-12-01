@@ -10,6 +10,9 @@ pub enum RawDevelopCommands {
     /// Shows the picture before the settings while held.
     #[command(modal = "in_dialogs", label = "Before", kind = "momentary", default = "Y")]
     Before,
+    /// The White Balance tool: a click sets Temperature and Tint so that the pixel is grey.
+    #[command(modal = "in_dialogs", label = "White Balance Tool", default = "I")]
+    WhiteBalanceTool,
     /// The sampler tool.
     #[command(modal = "in_dialogs", label = "Color Sampler Tool", default = "S")]
     SamplerTool,

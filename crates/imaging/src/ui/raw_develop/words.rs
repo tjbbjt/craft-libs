@@ -50,6 +50,18 @@ craft_ui::words! {
         float: "rawDevelop.float" = "Float";
         /// The Dock action of the floating scope.
         dock: "rawDevelop.dock" = "Dock";
+        /// The White Balance select's name and the history step it and the White Balance tool make.
+        white_balance: "rawDevelop.whiteBalance" = "White Balance";
+        /// The White Balance select's entry for the camera's own balance.
+        white_as_shot: "rawDevelop.whiteAsShot" = "As Shot";
+        /// The White Balance select's entry that reads the balance off the picture.
+        white_auto: "rawDevelop.whiteAuto" = "Auto";
+        /// The White Balance select's entry while Temperature or Tint is moved.
+        white_custom: "rawDevelop.whiteCustom" = "Custom";
+        /// The button that takes the White Balance tool: click something that should be grey.
+        white_picker: "rawDevelop.whitePicker" = "Pick Neutral";
+        /// The status when the White Balance tool or Auto finds no colour to read (clipped or black there).
+        white_unreadable: "rawDevelop.whiteUnreadable" = "No white balance there: the picture is clipped or too dark";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.
