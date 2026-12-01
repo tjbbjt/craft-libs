@@ -247,6 +247,16 @@ impl<'a> RawFilmstrip<'a> {
             let name_height = ui.text_style_height(&egui::TextStyle::Small);
             let height = ui.available_height().max(name_height * 4.0);
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
+            // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
+            // the first pass), so a long set's shown tile is never left off the row's end.
+            let seen = ui.id().with("raw-filmstrip-shown");
+            let follow = ui.data_mut(|d| {
+                let last = d.get_temp::<usize>(seen);
+                d.insert_temp(seen, at);
+                last != Some(at)
+            });
+            // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
+            ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").auto_shrink([false, true]).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (index, item) in items.iter().enumerate() {
@@ -254,6 +264,9 @@ impl<'a> RawFilmstrip<'a> {
                         let size = egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad);
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                         let is_shown = index == at;
+                        if is_shown && follow {
+                            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                        }
                         let selected = picks.contains(index);
                         let name = if item.edited { format!("{}, {}", item.name, words.edited.as_str()) } else { item.name.clone() };
                         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));

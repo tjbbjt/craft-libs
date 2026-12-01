@@ -384,6 +384,38 @@ fn the_filmstrip_picks_several_raws_and_open_reports_each() {
     assert_eq!(result.picked, vec![1, 3, 4], "Open reports every picked raw");
 }
 
+/// A long filmstrip keeps the raw shown in view, and the mouse wheel scrolls the row sideways.
+#[trial]
+fn a_long_filmstrip_follows_the_raw_shown_and_scrolls_with_the_wheel() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let names: Vec<String> = (1..=40).map(|n| format!("IMG_{n:04}.CR3")).collect();
+    let open = RawDevelopOpen::new(names[0].clone(), PixelSize::new(IMAGE[0], IMAGE[1]), RawTarget::OpenRaw, RawDevelopSettings::default())
+        .demosaic(Demosaic::Ahd)
+        .filmstrip(names.iter().map(RawFilmItem::new).collect(), 0);
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+    fixture.idle(10);
+    let room = fixture.shown();
+    let tile = |fixture: &Fixture, at: usize| fixture.by_label(&names[at]).unwrap_or_else(|| panic!("tile {at}"));
+    assert!(tile(&fixture, 39).rect.left() > room.right(), "the last tile starts off the row's end");
+
+    let first = tile(&fixture, 0).rect;
+    let wheel = Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: Vec2::new(0.0, -400.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+        source: egui::MouseWheelSource::Wheel,
+    };
+    fixture.frame(vec![Event::PointerMoved(first.center()), wheel]).idle(6);
+    assert!(tile(&fixture, 0).rect.left() < first.left(), "the wheel, without Shift, scrolls the row sideways");
+
+    show(&host, &mut fixture, 39);
+    fixture.idle(6);
+    let last = tile(&fixture, 39).rect;
+    assert!(last.left() >= room.left() && last.right() <= room.right(), "the raw shown is scrolled into view: {last:?} in {room:?}");
+}
+
 /// A raw still on its way stands in with a picture of it: the canvas shows the picture, named by its label, the
 /// settings can't change meanwhile, and showing the raw itself puts the picture away.
 #[trial]
