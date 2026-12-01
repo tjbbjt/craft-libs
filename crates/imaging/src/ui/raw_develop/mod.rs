@@ -182,6 +182,14 @@ pub enum RawDevelopEvent {
     LoadSettings,
     /// Save Settings asks the app for a file.
     SaveSettings,
+    /// Sync or Paste Settings: the app gives raws `to` (filmstrip tiles, the shown one not among them) `settings`, as
+    /// if each had been shown and set so.
+    Sync {
+        /// The filmstrip tiles to set.
+        to: Vec<usize>,
+        /// Their settings from now on.
+        settings: Box<RawDevelopSettings>,
+    },
 }
 
 /// How the workspace finished.
@@ -246,6 +254,10 @@ enum Footer {
     Finish(RawFinish),
     Save,
     Load,
+    Copy,
+    Paste,
+    Sync,
+    SelectAll,
     Cancel,
 }
 
@@ -261,6 +273,8 @@ enum Action {
     WhiteAt([f64; 2]),
     /// A filmstrip pick.
     Show(usize),
+    /// Copy, Paste or Sync Settings, or Select All, by its key.
+    Settings(Footer),
     /// An undo or redo.
     Step(Step),
 }
@@ -309,6 +323,8 @@ pub struct RawDevelopWorkspace {
     status: Option<Label>,
     /// The last White Balance click or Auto found nothing to read: the status line says so until the next one.
     white_unread: bool,
+    /// The settings Copy Settings kept, for Paste Settings.
+    copied: Option<RawDevelopSettings>,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -348,6 +364,7 @@ impl RawDevelopWorkspace {
             diagnostic: None,
             status: None,
             white_unread: false,
+            copied: None,
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -557,6 +574,76 @@ impl RawDevelopWorkspace {
         }
     }
 
+    /// The Sync event that gives the other picked raws `settings`; none with one raw picked.
+    fn sync_event(&self, settings: &RawDevelopSettings) -> Option<RawDevelopEvent> {
+        let to: Vec<usize> = self.picks.chosen().iter().copied().filter(|at| *at != self.current).collect();
+        (!to.is_empty()).then(|| RawDevelopEvent::Sync { to, settings: Box::new(settings.clone()) })
+    }
+
+    /// Copy, Paste or Sync Settings, or Select All (`which`; other buttons do nothing here). Paste is one step on the
+    /// shown raw named `paste`, and goes to the other picked raws too. False when there was nothing to do: no
+    /// settings copied to paste, or no other raw picked to sync.
+    fn settings_action(&mut self, which: Footer, paste: Arc<str>) -> bool {
+        // One raw: nothing to pick, paste across or sync.
+        if self.filmstrip.len() < 2 {
+            return false;
+        }
+        match which {
+            Footer::Copy => self.copied = Some(self.settings.clone()),
+            Footer::Paste => {
+                let Some(copied) = self.copied.clone() else { return false };
+                self.apply(copied.clone(), paste);
+                if let Some(event) = self.sync_event(&copied) {
+                    self.queued.push(event);
+                }
+            }
+            Footer::Sync => match self.sync_event(&self.settings) {
+                Some(event) => self.queued.push(event),
+                None => return false,
+            },
+            Footer::SelectAll => self.picks.all(self.current, self.filmstrip.len()),
+            _ => {}
+        }
+        true
+    }
+
+    /// The automation's `whiteBalance`: `"asShot"`, `"auto"`, or a document point `[x, y]` to make grey, as a step
+    /// named `name`; refused, with `unreadable`, where there is nothing to read.
+    fn white_field(
+        &mut self,
+        source: &dyn RawDevelopSource,
+        field: &str,
+        value: &serde_json::Value,
+        name: Arc<str>,
+        unreadable: &str,
+    ) -> Result<(), String> {
+        let point = value.as_array().and_then(|point| match point.as_slice() {
+            [x, y] => Some([x.as_f64()?, y.as_f64()?]),
+            _ => None,
+        });
+        let read = match (value.as_str(), point) {
+            (Some("asShot"), _) => self.white(source, WhiteBalancePick::AsShot, name),
+            (Some("auto"), _) => self.white(source, WhiteBalancePick::Auto, name),
+            (_, Some(at)) => self.white_at(source, at, name),
+            _ => return Err(FieldRefusal::Rejects(value).message(field)),
+        };
+        if read { Ok(()) } else { Err(format!("{field}: {unreadable}")) }
+    }
+
+    /// The automation's `copySettings`, `pasteSettings` and `syncSettings` (`true`), as their buttons, Paste a step
+    /// named `paste`: refused with one raw, or with nothing to paste or no other raw picked to sync.
+    fn settings_field(&mut self, field: &str, value: &serde_json::Value, paste: Arc<str>) -> Result<(), String> {
+        if !flag(field, value)? {
+            return Ok(());
+        }
+        let which = match field {
+            "copySettings" => Footer::Copy,
+            "pasteSettings" => Footer::Paste,
+            _ => Footer::Sync,
+        };
+        if self.settings_action(which, paste) { Ok(()) } else { Err(FieldRefusal::Inactive.message(field)) }
+    }
+
     /// Temperature and Tint set to `white`, as one step named `name`.
     fn set_white(&mut self, (temperature, tint): (f32, f32), name: Arc<str>) {
         let mut next = self.settings.clone();
@@ -653,6 +740,16 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         if self.target == RawTarget::OpenRaw {
             plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
         }
+        // Several raws: their settings copied, pasted and synced across the picked ones.
+        if self.filmstrip.len() > 1 {
+            let many = self.picks.chosen().len() > 1;
+            let every = self.picks.chosen().len() == self.filmstrip.len();
+            let other = |label: &Label| FooterButton::new(label.clone(), DialogRole::Other).stays_open(true);
+            plan.push((Footer::SelectAll, other(&Label::from(words.select_all.clone())).enabled(!every)));
+            plan.push((Footer::Copy, other(&Label::from(words.copy_settings.clone()))));
+            plan.push((Footer::Paste, other(&Label::from(words.paste_settings.clone())).enabled(self.copied.is_some())));
+            plan.push((Footer::Sync, other(&Label::from(words.sync_settings.clone())).enabled(many)));
+        }
         plan.push((Footer::Save, FooterButton::new(words.save_settings.clone(), DialogRole::Other).stays_open(true)));
         plan.push((Footer::Load, FooterButton::new(words.load_settings.clone(), DialogRole::Other).stays_open(true)));
         plan.push((Footer::Cancel, FooterButton::new(common.cancel.clone(), DialogRole::Cancel)));
@@ -747,6 +844,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             w.end_gesture(&ctx, CancelReason::Removed);
                             w.tool = RawTool::WhiteBalance;
                         }
+                        (RawDevelopCommands::SelectAll, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::SelectAll)),
+                        (RawDevelopCommands::CopySettings, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::Copy)),
+                        (RawDevelopCommands::PasteSettings, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::Paste)),
+                        (RawDevelopCommands::SyncSettings, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::Sync)),
                         (RawDevelopCommands::Hand, FirePhase::Press) => {
                             w.end_gesture(&ctx, CancelReason::Removed);
                             w.tool = RawTool::Hand;
@@ -957,6 +1058,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     self.white_unread = !read;
                 }
                 Action::Show(index) => events.push(RawDevelopEvent::Show(index)),
+                Action::Settings(which) => {
+                    self.settings_action(which, Arc::from(words.paste_settings.as_str()));
+                }
                 Action::Step(_) => {}
             }
         }
@@ -967,6 +1071,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         match footer {
             Some(Footer::Save) => events.push(RawDevelopEvent::SaveSettings),
             Some(Footer::Load) => events.push(RawDevelopEvent::LoadSettings),
+            Some(which @ (Footer::Copy | Footer::Paste | Footer::Sync | Footer::SelectAll)) => {
+                self.settings_action(which, Arc::from(words.paste_settings.as_str()));
+                events.append(&mut self.queued);
+            }
             _ => {}
         }
         let finish = match footer {
@@ -987,6 +1095,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let mut fields = serde_fields(&self.settings)?;
         if let serde_json::Value::Object(map) = &mut fields {
             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
+            map.insert("copied".to_owned(), serde_json::Value::Bool(self.copied.is_some()));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
@@ -1014,23 +1123,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 Ok(())
             }
-            // "asShot", "auto", or a document point [x, y] to make grey.
-            "whiteBalance" => {
-                let name = Arc::from(words.white_balance.as_str());
-                let read = match &value {
-                    serde_json::Value::String(text) if text == "asShot" => self.white(source, WhiteBalancePick::AsShot, name),
-                    serde_json::Value::String(text) if text == "auto" => self.white(source, WhiteBalancePick::Auto, name),
-                    serde_json::Value::Array(point) => match point.as_slice() {
-                        [x, y] => match (x.as_f64(), y.as_f64()) {
-                            (Some(x), Some(y)) => self.white_at(source, [x, y], name),
-                            _ => return Err(FieldRefusal::Rejects(&value).message(field)),
-                        },
-                        _ => return Err(FieldRefusal::Rejects(&value).message(field)),
-                    },
-                    _ => return Err(FieldRefusal::Rejects(&value).message(field)),
-                };
-                if read { Ok(()) } else { Err(format!("{field}: {}", words.white_unreadable.as_str())) }
-            }
+            "whiteBalance" => self.white_field(source, field, &value, Arc::from(words.white_balance.as_str()), words.white_unreadable.as_str()),
+            "copySettings" | "pasteSettings" | "syncSettings" => self.settings_field(field, &value, Arc::from(words.paste_settings.as_str())),
             "undo" | "redo" => {
                 if flag(field, &value)? {
                     let step = if field == "undo" { Step::Undo } else { Step::Redo };

@@ -62,6 +62,14 @@ craft_ui::words! {
         white_picker: "rawDevelop.whitePicker" = "Pick Neutral";
         /// The status when the White Balance tool or Auto finds no colour to read (clipped or black there).
         white_unreadable: "rawDevelop.whiteUnreadable" = "No white balance there: the picture is clipped or too dark";
+        /// The footer's Copy Settings button: keeps the shown raw's settings to paste.
+        copy_settings: "rawDevelop.copySettings" = "Copy Settings";
+        /// The footer's Paste Settings button and its history step: the copied settings on the picked raws.
+        paste_settings: "rawDevelop.pasteSettings" = "Paste Settings";
+        /// The footer's Sync Settings button: the shown raw's settings on the other picked raws.
+        sync_settings: "rawDevelop.syncSettings" = "Sync Settings";
+        /// The footer's Select All button: every raw of the filmstrip picked.
+        select_all: "rawDevelop.selectAll" = "Select All";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.

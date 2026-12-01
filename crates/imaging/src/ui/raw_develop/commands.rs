@@ -13,6 +13,18 @@ pub enum RawDevelopCommands {
     /// The White Balance tool: a click sets Temperature and Tint so that the pixel is grey.
     #[command(modal = "in_dialogs", label = "White Balance Tool", default = "I")]
     WhiteBalanceTool,
+    /// Every raw of the filmstrip picked.
+    #[command(modal = "in_dialogs", label = "Select All Raws", default = "Cmd+A")]
+    SelectAll,
+    /// Keeps the shown raw's settings to paste.
+    #[command(modal = "in_dialogs", label = "Copy Settings", default = "Cmd+Alt+C")]
+    CopySettings,
+    /// The copied settings on the shown raw and the other picked raws.
+    #[command(modal = "in_dialogs", label = "Paste Settings", default = "Cmd+Alt+V")]
+    PasteSettings,
+    /// The shown raw's settings on the other picked raws.
+    #[command(modal = "in_dialogs", label = "Sync Settings", default = "Cmd+Alt+S")]
+    SyncSettings,
     /// The sampler tool.
     #[command(modal = "in_dialogs", label = "Color Sampler Tool", default = "S")]
     SamplerTool,

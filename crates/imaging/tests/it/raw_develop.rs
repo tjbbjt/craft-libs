@@ -596,3 +596,28 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     let moved = exposure(&host);
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
+
+/// Select All picks every raw, and Sync Settings gives the other picked raws the shown raw's settings.
+#[test]
+fn select_all_and_sync_give_the_other_raws_the_shown_ones_settings() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let names = ["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3"];
+    let settings: RawDevelopSettings = serde_json::from_value(serde_json::json!({ "exposure": 0.5 })).expect("settings");
+    let open = RawDevelopOpen::new(names[0], PixelSize::new(IMAGE[0], IMAGE[1]), RawTarget::OpenRaw, settings.clone())
+        .demosaic(Demosaic::Ahd)
+        .filmstrip(names.into_iter().map(RawFilmItem::new).collect(), 0);
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+    fixture.idle(10);
+    let select_all = fixture.by_label("Select All").expect("Select All");
+    fixture.click(&select_all).idle(4);
+    assert_eq!(picked(&host), vec![0, 1, 2], "Select All picks every raw");
+    let _ = events(&host);
+    let sync = fixture.by_label("Sync Settings").expect("Sync Settings");
+    fixture.click(&sync).idle(4);
+    let synced = events(&host).into_iter().find_map(|event| match event {
+        RawDevelopEvent::Sync { to, settings } => Some((to, *settings)),
+        _ => None,
+    });
+    assert_eq!(synced, Some((vec![1, 2], settings)), "the other picked raws get the shown raw's settings");
+}
