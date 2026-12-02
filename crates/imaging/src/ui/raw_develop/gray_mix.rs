@@ -11,7 +11,7 @@ use crate::ui::scopes::ScopeReadout;
 /// The grid the picture is read on, a side.
 const GRID: u32 = 24;
 /// The hue of each band's middle, in degrees: red, orange, yellow, green, aqua, blue, purple, magenta.
-const BANDS: [f32; 8] = [0.0, 30.0, 60.0, 120.0, 180.0, 225.0, 270.0, 315.0];
+const BANDS: [f32; 8] = super::targeted::BAND_HUES;
 /// Below this saturation a colour is grey and has no band.
 const GREY: f32 = 0.08;
 /// How far a band's lightness, against the average, moves its mix: a band 0.1 lighter than the rest goes to +40.

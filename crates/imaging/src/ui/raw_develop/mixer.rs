@@ -27,6 +27,15 @@ enum MixerTab {
 }
 
 impl MixerTab {
+    /// What a drag on the picture changes while this tab is shown.
+    fn target(self) -> super::targeted::TargetMode {
+        match self {
+            MixerTab::Hue => super::targeted::TargetMode::Hue,
+            MixerTab::Saturation => super::targeted::TargetMode::Saturation,
+            MixerTab::Luminance => super::targeted::TargetMode::Luminance,
+        }
+    }
+
     /// Reads and writes the tab's value of band `k`.
     fn accessors(self) -> (BandGet, BandSet) {
         match self {
@@ -89,6 +98,7 @@ pub(super) fn color_mixer(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelopWo
         let shown = Segmented::new(words.section_color_mixer.clone(), Bind::kept().reset(MixerTab::Hue), &tabs).show(ui);
         let kept = shown.shown.as_ref().and_then(|held| held.same()).map(|tab| **tab);
         let tab = shown.value().copied().or(kept).unwrap_or(MixerTab::Hue);
+        rows.drag_on_picture(ui, words, tab.target());
         let (get, set) = tab.accessors();
         let (base, defaults) = (rows.base, rows.defaults);
         for (k, (word, hue)) in BANDS.iter().enumerate() {

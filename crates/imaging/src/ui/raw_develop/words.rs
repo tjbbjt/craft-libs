@@ -96,6 +96,10 @@ craft_ui::words! {
         section_black_and_white: "rawDevelop.sectionBlackAndWhite" = "Black and White";
         /// The switch that turns the picture grey.
         convert_to_grayscale: "rawDevelop.convertToGrayscale" = "Convert to Black and White";
+        /// Turns on the drag on the picture that changes the bands of the colour pressed.
+        drag_on_picture: "rawDevelop.dragOnPicture" = "Drag on Picture";
+        /// The history step of a drag on the picture.
+        targeted_step: "rawDevelop.targetedStep" = "Drag on Picture";
         /// Black and white's mix chosen from the picture.
         auto_mix: "rawDevelop.autoMix" = "Auto Mix";
         /// Auto Mix found no colour in the picture.

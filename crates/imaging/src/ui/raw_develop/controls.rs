@@ -19,6 +19,7 @@ use egui::{Color32, Response, Ui};
 
 use super::Demosaic;
 use super::mixer;
+use super::targeted::TargetMode;
 use super::words::RawDevelopWords;
 use crate::raw::{MAX_POINT_COLORS, PointColorSample, RawDevelopSettings, VignetteStyle};
 use crate::ui::curve::{Curve, CurveEditor, ToneRamp};
@@ -45,6 +46,8 @@ pub struct RawDevelopPanelOutput {
     pub auto_mix: bool,
     /// What the Crop section asked for this pass.
     pub geometry: Option<GeometryPick>,
+    /// A Drag on the Picture button was pressed: the drag changes this.
+    pub targeted: Option<TargetMode>,
 }
 
 /// What the Crop section asks of the workspace.
@@ -328,6 +331,7 @@ struct Pass {
     auto_point: Option<AutoPoint>,
     auto_mix: bool,
     geometry: Option<GeometryPick>,
+    targeted: Option<TargetMode>,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -371,6 +375,13 @@ impl<'p> Rows<'p> {
             self.pass.edit.extend(lift(shown.events, self.base, &|settings: &mut RawDevelopSettings, v: f64| set(settings, v as f32)));
         }
         shift_double
+    }
+
+    /// A Drag on the Picture button: pressed, a drag on the picture changes `mode`'s band values.
+    pub(super) fn drag_on_picture(&mut self, ui: &mut Ui, words: &RawDevelopWords, mode: TargetMode) {
+        if clicked(&Button::new(words.drag_on_picture.clone()).id_salt(("drag-on-picture", format!("{mode:?}"))).show(ui)) {
+            self.pass.targeted = Some(mode);
+        }
     }
 
     /// One slider row for each entry of `table`.
@@ -432,6 +443,7 @@ impl<'p> Rows<'p> {
         if clicked(&Button::new(words.auto_mix.clone()).id_salt("auto-gray-mix").show(ui)) {
             self.pass.auto_mix = true;
         }
+        self.drag_on_picture(ui, words, TargetMode::Gray);
         let bands = [
             &words.band_reds,
             &words.band_oranges,
@@ -676,6 +688,7 @@ impl<'a> RawDevelopPanel<'a> {
             auto_point: pass.auto_point,
             auto_mix: pass.auto_mix,
             geometry: pass.geometry,
+            targeted: pass.targeted,
         }
     }
 }

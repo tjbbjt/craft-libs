@@ -24,6 +24,7 @@ pub(crate) mod scopes;
 mod source;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
+mod targeted;
 mod white_balance;
 mod words;
 
@@ -63,6 +64,7 @@ pub use filmstrip::{ColorLabel, FilmPicks, RatingFilter, RawFilmItem, RawFilmstr
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use source::{RawDevelopSource, RawPreviewRequest};
+pub use targeted::TargetMode;
 pub use words::RawDevelopWords;
 
 pub use crate::raw::Demosaic;
@@ -289,6 +291,8 @@ enum RawTool {
     PointColor,
     /// The Crop tool: a drag draws, sizes or moves the crop a raw opens with.
     Crop,
+    /// Drag on Picture: a drag up or down changes the bands of the colour pressed.
+    Targeted(TargetMode),
 }
 
 /// What a footer button does.
@@ -326,6 +330,8 @@ enum Action {
     Geometry(GeometryPick),
     /// The crop a drag of the Crop tool left.
     Crop([f32; 4]),
+    /// A Drag on Picture button.
+    Targeted(TargetMode),
     /// A filmstrip pick.
     Show(usize),
     /// Copy, Paste or Sync Settings, or Select All, by its key.
@@ -370,6 +376,7 @@ fn panel_actions(out: RawDevelopPanelOutput, queued: &mut Vec<Action>) -> Option
         out.auto_point.map(Action::AutoPoint),
         out.auto_mix.then_some(Action::AutoMix),
         out.geometry.map(Action::Geometry),
+        out.targeted.map(Action::Targeted),
     ];
     queued.extend(asks.into_iter().flatten());
     out.demosaic
@@ -416,6 +423,9 @@ pub struct RawDevelopWorkspace {
     sampler_cache: SamplerCache,
     /// The Crop tool's drag.
     crop_drag: crop::CropDrag,
+    /// Drag on Picture's drag, and while one runs the settings at its press and the bands of the colour pressed.
+    target_drag: targeted::TargetDrag,
+    target_held: Option<(RawDevelopSettings, [f32; 8])>,
     /// The Alt-drag of Exposure, Whites or Blacks that shows the clipping overlay while it lasts.
     diagnostic: Option<ClippingDiagnostic>,
     status: Option<Label>,
@@ -480,6 +490,8 @@ impl RawDevelopWorkspace {
             sampler_tool: ColorSamplerTool::new(),
             sampler_cache: SamplerCache::default(),
             crop_drag: crop::CropDrag::default(),
+            target_drag: targeted::TargetDrag::default(),
+            target_held: None,
             diagnostic: None,
             status: None,
             white_unread: false,
@@ -688,6 +700,15 @@ impl RawDevelopWorkspace {
             RawTool::Crop => {
                 let mut pass = self.crop_drag.pass(self.settings.crop, self.settings.straighten, size);
                 ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+            }
+            RawTool::Targeted(_) => {
+                let mut pass = self.target_drag.pass();
+                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+                // A drag cut off drops its change.
+                if let Some((start, _)) = self.target_held.take() {
+                    self.settings = start;
+                }
+                self.target_drag.take_events();
             }
             RawTool::Zoom => {
                 if let Some(zoom) = self.zoom_tool.as_mut() {
@@ -1026,6 +1047,41 @@ impl RawDevelopWorkspace {
             }
         };
         self.apply(next, Arc::from(name.as_str()));
+    }
+
+    /// Runs Drag on Picture's `events`: a press reads the colour there from the picture before the settings and
+    /// keeps the settings it starts from; each move shows the bands moved, without a step; a release keeps the change
+    /// as one step named `name`, a cancel drops it.
+    fn drag_on_picture(&mut self, source: &dyn RawDevelopSource, mode: TargetMode, events: Vec<targeted::TargetEvent>, name: Arc<str>) {
+        for event in events {
+            match event {
+                targeted::TargetEvent::Press(at) => {
+                    let shares = match source.sample(at, true, false) {
+                        Some(ScopeReadout::Rgb(rgb)) => targeted::band_shares(rgb),
+                        _ => [0.0; 8],
+                    };
+                    self.target_held = Some((self.settings.clone(), shares));
+                }
+                targeted::TargetEvent::Moved(by) => {
+                    if let Some((start, shares)) = &self.target_held {
+                        self.settings = targeted::moved(start, mode, shares, by);
+                    }
+                }
+                targeted::TargetEvent::Release => {
+                    if let Some((start, _)) = self.target_held.take() {
+                        let end = std::mem::replace(&mut self.settings, start);
+                        if end != self.settings {
+                            self.apply(end, Arc::clone(&name));
+                        }
+                    }
+                }
+                targeted::TargetEvent::Cancel => {
+                    if let Some((start, _)) = self.target_held.take() {
+                        self.settings = start;
+                    }
+                }
+            }
+        }
     }
 
     /// Does what the Crop section asked: the Crop tool, a quarter turn, a crop of an aspect, or no crop (a step named
@@ -1447,6 +1503,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     let mut pass = w.crop_drag.pass(w.settings.crop, w.settings.straighten, size);
                                     canvas.tool(&mut pass).show(&mut picture)
                                 }
+                                RawTool::Targeted(_) => {
+                                    let mut pass = w.target_drag.pass();
+                                    canvas.tool(&mut pass).show(&mut picture)
+                                }
                             };
                             // The crop a raw opens with, over the picture: always while the Crop tool is on, else when
                             // there is one.
@@ -1481,6 +1541,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 w.take_sampler_events();
                 if let Some(crop) = w.crop_drag.take_done() {
                     actions.borrow_mut().push(Action::Crop(crop));
+                }
+                if let RawTool::Targeted(mode) = w.tool {
+                    let events = w.target_drag.take_events();
+                    w.drag_on_picture(source, mode, events, Arc::from(words.targeted_step.as_str()));
                 }
                 if let Some(index) = picked {
                     actions.borrow_mut().push(Action::Show(index));
@@ -1553,6 +1617,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         self.end_gesture(&ctx, CancelReason::Removed);
                     }
                     self.geometry(pick, Arc::from(words.crop_step.as_str()));
+                }
+                Action::Targeted(mode) => {
+                    self.end_gesture(&ctx, CancelReason::Removed);
+                    self.tool = RawTool::Targeted(mode);
                 }
                 Action::Crop(crop) => {
                     let mut next = self.settings.clone();
