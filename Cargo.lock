@@ -1843,6 +1843,7 @@ dependencies = [
  "craft-kra",
  "craft-latex",
  "craft-layers",
+ "craft-lensdb",
  "craft-lottie",
  "craft-macho",
  "craft-markdown",
@@ -1895,6 +1896,7 @@ dependencies = [
  "craft-quit",
  "craft-raster-codecs",
  "craft-raw",
+ "craft-raw-denoise",
  "craft-review",
  "craft-rtf",
  "craft-sbs",
@@ -3224,6 +3226,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-lensdb"
+version = "0.1.0"
+dependencies = [
+ "craft-develop-model",
+ "craft-geom",
+ "craft-xml",
+]
+
+[[package]]
 name = "craft-lottie"
 version = "0.1.0"
 dependencies = [
@@ -3934,6 +3945,19 @@ dependencies = [
  "zune-core",
  "zune-jpeg",
  "zune-jpegxl",
+]
+
+[[package]]
+name = "craft-raw-denoise"
+version = "0.1.0"
+dependencies = [
+ "craft-develop",
+ "miniz_oxide 0.8.9",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
