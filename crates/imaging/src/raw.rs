@@ -44,6 +44,48 @@ pub enum Demosaic {
     Bilinear,
 }
 
+/// One Point Color sample: the colour picked on the picture and what it does to the colours like it. The colour is
+/// kept as picked (display RGB, 0 … 1), so the develop finds it the way it finds every colour; the shifts and the
+/// variance are −100 … 100, the range 0 … 100 (how far from the colour the change reaches).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[non_exhaustive]
+pub struct PointColorSample {
+    /// The colour picked.
+    pub rgb: [f32; 3],
+    /// Turns the colours' hue.
+    pub hue_shift: f32,
+    /// Makes them purer or greyer.
+    pub sat_shift: f32,
+    /// Makes them lighter or darker.
+    pub lum_shift: f32,
+    /// Spreads the colours within the range apart (+) or draws them towards the colour picked (−), evening it out.
+    pub variance: f32,
+    /// How far from the colour picked the change reaches.
+    pub range: f32,
+}
+
+impl Default for PointColorSample {
+    fn default() -> Self {
+        Self { rgb: [0.5; 3], hue_shift: 0.0, sat_shift: 0.0, lum_shift: 0.0, variance: 0.0, range: 50.0 }
+    }
+}
+
+impl PointColorSample {
+    /// A sample of the colour `rgb` that changes nothing yet.
+    pub fn new(rgb: [f32; 3]) -> Self {
+        Self { rgb, ..Self::default() }
+    }
+
+    /// Whether it changes nothing.
+    pub fn is_neutral(&self) -> bool {
+        self.hue_shift == 0.0 && self.sat_shift == 0.0 && self.lum_shift == 0.0 && self.variance == 0.0
+    }
+}
+
+/// Most Point Color samples the settings hold.
+pub const MAX_POINT_COLORS: usize = 8;
+
 /// The settings the RAW Develop workspace edits and the develop reads: the field set and serde names of PhotoCraft's
 /// `CameraRaw`, without its three develop inputs (`seed`, `pixel_scale`, `encoding_gamma`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -165,6 +207,9 @@ pub struct RawDevelopSettings {
     /// How light each band turns in black and white (red, orange, yellow, green, aqua, blue, purple, magenta):
     /// −100 (darker) … 100 (lighter).
     pub gray_mix: [f32; 8],
+    /// Point Color: up to [`MAX_POINT_COLORS`] colours picked on the picture, each with its own change, applied after
+    /// the Color Mixer (not in black and white).
+    pub point_colors: Vec<PointColorSample>,
 }
 
 impl Default for RawDevelopSettings {
@@ -223,6 +268,7 @@ impl Default for RawDevelopSettings {
             calibration_sat: [0.0; 3],
             convert_to_grayscale: false,
             gray_mix: [0.0; 8],
+            point_colors: Vec::new(),
         }
     }
 }
@@ -283,6 +329,16 @@ impl RawDevelopSettings {
                 validate_curve(curve).map_err(|e| format!("{name}: {e}"))?;
             }
         }
+        if self.point_colors != stored.point_colors {
+            if self.point_colors.len() > MAX_POINT_COLORS {
+                return Err(format!("pointColors: at most {MAX_POINT_COLORS} colours"));
+            }
+            let finite =
+                |s: &PointColorSample| s.rgb.iter().chain(&[s.hue_shift, s.sat_shift, s.lum_shift, s.variance, s.range]).all(|v| v.is_finite());
+            if !self.point_colors.iter().all(finite) {
+                return Err("pointColors: every value must be a number".to_owned());
+            }
+        }
         Ok(())
     }
 
@@ -328,5 +384,6 @@ impl RawDevelopSettings {
             && self.grain_amount == 0.0
             && self.vignette_amount == 0.0
             && !self.convert_to_grayscale
+            && self.point_colors.iter().all(PointColorSample::is_neutral)
     }
 }

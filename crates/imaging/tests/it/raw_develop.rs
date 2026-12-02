@@ -9,7 +9,7 @@ use std::time::Duration;
 use craft_behavior::placement::Placement;
 use craft_behavior::{Monitor, MonitorKey, PixelSize};
 use craft_host::target::ShellInfo;
-use craft_imaging::raw::{Demosaic, RawDevelopSettings};
+use craft_imaging::raw::{Demosaic, MAX_POINT_COLORS, RawDevelopSettings};
 use craft_imaging::scopes::ClippingMask;
 use craft_imaging::ui::raw_develop::{
     RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreset, RawPreviewRequest, RawStandIn,
@@ -803,4 +803,37 @@ fn select_all_and_sync_give_the_other_raws_the_shown_ones_settings() {
         _ => None,
     });
     assert_eq!(synced, Some((vec![1, 2], settings)), "the other picked raws get the shown raw's settings");
+}
+
+/// The Point Color picker keeps the colour clicked as a new sample, selected for the sliders, in one step; no more
+/// than the most samples are kept.
+#[test]
+fn point_color_keeps_the_colour_picked() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let pick = |fixture: &mut Fixture| {
+        let at = serde_json::json!([f64::from(IMAGE[0]) / 2.0, f64::from(IMAGE[1]) / 2.0]);
+        let done = host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, "pointColorAt", at);
+        fixture.idle(4);
+        done
+    };
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields")
+    };
+    pick(&mut fixture).expect("a colour is picked");
+    let picked = fields(&host);
+    assert_eq!(picked["pointColors"].as_array().map(Vec::len), Some(1), "one sample");
+    assert_eq!(picked["pointSelected"], serde_json::json!(0), "the new sample is the one the sliders change");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::Z, Modifiers::COMMAND).idle(4);
+    assert_eq!(fields(&host)["pointColors"].as_array().map(Vec::len), Some(0), "picking is one step");
+    for _ in 0..MAX_POINT_COLORS {
+        pick(&mut fixture).expect("room for another");
+    }
+    assert!(pick(&mut fixture).is_err(), "no more than the most samples");
+    assert_eq!(fields(&host)["pointColors"].as_array().map(Vec::len), Some(MAX_POINT_COLORS));
 }

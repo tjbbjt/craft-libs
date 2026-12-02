@@ -33,7 +33,10 @@
 mod types;
 mod util;
 
-pub use types::{GradeWheel as Wheel, MAX_CURVE_POINTS, RawDevelopSettings as CameraRaw, VignetteStyle as StoredVignetteStyle, validate_curve};
+pub use types::{
+    GradeWheel as Wheel, MAX_CURVE_POINTS, MAX_POINT_COLORS, PointColorSample, RawDevelopSettings as CameraRaw, VignetteStyle as StoredVignetteStyle,
+    validate_curve,
+};
 
 // PLAN: `develop`, `per_pixel` and `white_black_points` now take `&DevelopInputs`; their callers outside this set's files need it:
 // crates/gpu/tests/it/camera_raw.rs and examples/bench_camera_raw.rs (spatial(p) is a free function now), dialogs-w51's
@@ -448,6 +451,66 @@ pub(crate) fn hsl_neutral(p: &CameraRaw) -> bool {
     p.hsl_hue.iter().chain(&p.hsl_sat).chain(&p.hsl_lum).all(|v| *v == 0.0)
 }
 
+/// Point Color's samples that change something, resolved for the colour stage: each one's colour in OkLCh (decoded
+/// from `enc` and taken as sRGB's primaries, as the colours it changes are) and its change. None in black and white.
+pub(crate) struct PointColors {
+    points: Vec<crate::colorops::PointK>,
+    enc: Encoding,
+}
+
+impl PointColors {
+    fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+}
+
+fn point_colors(p: &CameraRaw, enc: Encoding) -> PointColors {
+    let points = if p.convert_to_grayscale {
+        Vec::new()
+    } else {
+        p.point_colors
+            .iter()
+            .take(MAX_POINT_COLORS)
+            .filter(|s| !s.is_neutral())
+            .map(|s| {
+                let [l, c, h] = oklch(s.rgb.map(|v| enc.decode(v)));
+                crate::colorops::PointK::new(&craft_develop_model::PointColor {
+                    lum: f64::from(l),
+                    chroma: f64::from(c),
+                    hue: f64::from(h.to_degrees()),
+                    hue_shift: f64::from(s.hue_shift),
+                    sat_shift: f64::from(s.sat_shift),
+                    lum_shift: f64::from(s.lum_shift),
+                    variance: f64::from(s.variance),
+                    range: f64::from(s.range),
+                    ..Default::default()
+                })
+            })
+            .collect()
+    };
+    PointColors { points, enc }
+}
+
+/// OkLab over sRGB's primaries, where Point Color picks and changes colours.
+fn oklab_srgb() -> &'static craft_color_transform::oklab::OkLab {
+    static M: std::sync::OnceLock<craft_color_transform::oklab::OkLab> = std::sync::OnceLock::new();
+    M.get_or_init(|| craft_color_transform::oklab::OkLab::for_space(&craft_color_transform::SRGB))
+}
+
+/// Linear light as OkLCh (lightness, chroma, hue in radians).
+fn oklch(linear: [f32; 3]) -> [f32; 3] {
+    craft_color_transform::oklab::lab_to_lch(oklab_srgb().from_rgb(linear))
+}
+
+/// The colour `c` (in the samples' encoding) with every sample's change that reaches it.
+fn apply_point_colors(c: [f32; 3], points: &PointColors) -> [f32; 3] {
+    let mut lch = oklch(c.map(|v| points.enc.decode(v)));
+    for k in &points.points {
+        lch = k.apply(lch);
+    }
+    oklab_srgb().to_rgb(craft_color_transform::oklab::lch_to_lab(lch)).map(|v| points.enc.encode(v))
+}
+
 /// Black and white: the colour's luminance, made lighter or darker by the mix of the bands its hue is in (each
 /// −100 … 100), as much as the colour is saturated, so a grey stays the grey it was. The Color Mixer's luminance
 /// shift, applied to the grey.
@@ -565,7 +628,14 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &
         whites_blacks::apply(px, w, xw, xb, enc);
     }
     // 4–7: per-pixel colour stages.
-    let need_color = p.vibrance != 0.0 || p.saturation != 0.0 || !curves_neutral(p) || !hsl_neutral(p) || !grade_neutral(p) || p.convert_to_grayscale;
+    let points = point_colors(p, Encoding::of(inputs.encoding_gamma));
+    let need_color = p.vibrance != 0.0
+        || p.saturation != 0.0
+        || !curves_neutral(p)
+        || !hsl_neutral(p)
+        || !grade_neutral(p)
+        || p.convert_to_grayscale
+        || !points.is_empty();
     if need_color {
         let par = (!(p.curve_highlights == 0.0 && p.curve_lights == 0.0 && p.curve_darks == 0.0 && p.curve_shadows == 0.0))
             .then(|| parametric_lut(p, 1024));
@@ -619,6 +689,9 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &
                         let k = 2f32.powf(dl / 100.0 * 1.0 * s);
                         c = out.map(|x| x * k);
                     }
+                }
+                if !points.is_empty() {
+                    c = apply_point_colors(c, &points);
                 }
                 if p.convert_to_grayscale {
                     c = gray(c, &p.gray_mix);
@@ -1349,5 +1422,21 @@ mod tests {
         blues[5] = 80.0;
         assert!(gray(blue, &blues)[0] > plain[0] * 1.2, "the blues' mix lightens blue");
         assert!((gray(red, &blues)[0] - gray(red, &none)[0]).abs() < 1e-4, "and leaves red as it was");
+    }
+
+    /// A Point Color sample changes the colours near the one picked and leaves the others; neutral, it changes
+    /// nothing, and in black and white it is left out.
+    #[test]
+    fn point_color_changes_the_colours_near_its_sample() {
+        let (red, blue) = ([0.8, 0.15, 0.1], [0.1, 0.2, 0.8]);
+        let sample = PointColorSample { hue_shift: 100.0, lum_shift: -50.0, ..PointColorSample::new(red) };
+        let p = CameraRaw { point_colors: vec![sample], ..CameraRaw::default() };
+        let points = point_colors(&p, Encoding::of(0.0));
+        let moved = apply_point_colors(red, &points);
+        assert!(moved.iter().zip(red).any(|(a, b)| (a - b).abs() > 0.02), "the red turns: {moved:?}");
+        let kept = apply_point_colors(blue, &points);
+        assert!(kept.iter().zip(blue).all(|(a, b)| (a - b).abs() < 1e-3), "the blue stays: {kept:?}");
+        assert!(point_colors(&CameraRaw { point_colors: vec![PointColorSample::new(red)], ..CameraRaw::default() }, Encoding::of(0.0)).is_empty());
+        assert!(point_colors(&CameraRaw { convert_to_grayscale: true, ..p }, Encoding::of(0.0)).is_empty());
     }
 }

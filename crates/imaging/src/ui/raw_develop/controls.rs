@@ -18,7 +18,7 @@ use egui::{Color32, Response, Ui};
 use super::Demosaic;
 use super::mixer;
 use super::words::RawDevelopWords;
-use crate::raw::{RawDevelopSettings, VignetteStyle};
+use crate::raw::{MAX_POINT_COLORS, PointColorSample, RawDevelopSettings, VignetteStyle};
 use crate::ui::curve::{Curve, CurveEditor, ToneRamp};
 
 /// What the control column reports.
@@ -35,6 +35,54 @@ pub struct RawDevelopPanelOutput {
     pub demosaic: Option<Demosaic>,
     /// What the White Balance row asked for this pass.
     pub white: Option<WhiteBalancePick>,
+    /// What the Point Color section asked for this pass.
+    pub point: Option<PointPick>,
+}
+
+/// One of a Point Color sample's sliders.
+#[derive(Clone, Copy)]
+enum PointField {
+    Hue,
+    Saturation,
+    Luminance,
+    Variance,
+    Range,
+}
+
+impl PointField {
+    /// This slider's value in `sample`.
+    fn of(self, sample: &PointColorSample) -> f32 {
+        match self {
+            Self::Hue => sample.hue_shift,
+            Self::Saturation => sample.sat_shift,
+            Self::Luminance => sample.lum_shift,
+            Self::Variance => sample.variance,
+            Self::Range => sample.range,
+        }
+    }
+
+    /// Sets this slider's value in `sample` to `v`.
+    fn set(self, sample: &mut PointColorSample, v: f32) {
+        match self {
+            Self::Hue => sample.hue_shift = v,
+            Self::Saturation => sample.sat_shift = v,
+            Self::Luminance => sample.lum_shift = v,
+            Self::Variance => sample.variance = v,
+            Self::Range => sample.range = v,
+        }
+    }
+}
+
+/// What the Point Color section asks of the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PointPick {
+    /// The Point Color picker, to click the colour to change.
+    Picker,
+    /// The sample at this index is the one the sliders change.
+    Select(usize),
+    /// The sample at this index is deleted.
+    Delete(usize),
 }
 
 /// What the White Balance row asks of the workspace: the camera's balance, one read off the picture, or the White
@@ -226,6 +274,7 @@ struct Pass {
     auto: bool,
     demosaic: Option<Demosaic>,
     white: Option<WhiteBalancePick>,
+    point: Option<PointPick>,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -326,6 +375,43 @@ impl<'p> Rows<'p> {
         }
     }
 
+    /// The Point Color section: the picker, a select of the samples picked, the selected one's Delete, then its Hue,
+    /// Saturation and Luminance shifts, Variance and Range.
+    fn point_color(&mut self, ui: &mut Ui, words: &RawDevelopWords, selected: Option<usize>) {
+        let count = self.base.point_colors.len();
+        if count < MAX_POINT_COLORS && clicked(&Button::new(words.point_picker.clone()).id_salt("point-picker").show(ui)) {
+            self.pass.point = Some(PointPick::Picker);
+        }
+        // The first sample stands for the selected one until one is picked (settings loaded with samples, say).
+        let Some(at) = selected.filter(|at| *at < count).or((count > 0).then_some(0)) else { return };
+        let entries: Vec<Entry<usize>> =
+            (0..count).map(|k| Entry::new(k, Label::from(words.point_sample.fill(&[("n", (k + 1).to_string().as_str())])))).collect();
+        let events = Select::new(words.point_samples.clone(), Bind::given(at), &entries).id_salt("point-samples").show(ui).events;
+        if let Some(&picked) = events.value() {
+            self.pass.point = Some(PointPick::Select(picked));
+        }
+        if clicked(&Button::new(words.point_delete.clone()).id_salt("point-delete").show(ui)) {
+            self.pass.point = Some(PointPick::Delete(at));
+        }
+        let now = self.base.point_colors[at];
+        let was = PointColorSample::new(now.rgb);
+        let rows: [(&Label, PointField, RangeInclusive<f64>); 5] = [
+            (&words.point_hue, PointField::Hue, -100.0..=100.0),
+            (&words.point_saturation, PointField::Saturation, -100.0..=100.0),
+            (&words.point_luminance, PointField::Luminance, -100.0..=100.0),
+            (&words.point_variance, PointField::Variance, -100.0..=100.0),
+            (&words.point_range, PointField::Range, 0.0..=100.0),
+        ];
+        for (label, field, range) in rows {
+            let (value, default) = (field.of(&now), field.of(&was));
+            self.slider(ui, label, value, default, range, 1.0, None, move |settings, v| {
+                if let Some(sample) = settings.point_colors.get_mut(at) {
+                    field.set(sample, v);
+                }
+            });
+        }
+    }
+
     /// The Vignetting style select.
     fn vignette_style(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         let entries = [
@@ -385,18 +471,21 @@ pub struct RawDevelopPanel<'a> {
     /// The demosaic select shows while a raw is being opened.
     #[prop]
     demosaic: Option<Demosaic>,
+    /// The Point Color sample the sliders change.
+    #[prop]
+    point_selected: Option<usize>,
 }
 
 impl<'a> RawDevelopPanel<'a> {
     /// The panel over `settings`.
     pub fn new(settings: Bind<'a, RawDevelopSettings>) -> Self {
-        RawDevelopPanel { settings, demosaic: None }
+        RawDevelopPanel { settings, demosaic: None, point_selected: None }
     }
 
     /// Draws the sections. A body that runs twice in one pass (the measuring run, then the real one) builds its rows
     /// afresh each run; only the real run sees input, so the edit is the real run's.
     pub fn show(self, ui: &mut Ui) -> RawDevelopPanelOutput {
-        let Self { mut settings, demosaic } = self;
+        let Self { mut settings, demosaic, point_selected } = self;
         let words = Env::of(ui).words::<RawDevelopWords>();
         let defaults = RawDevelopSettings::default();
         let shown = Stack::new().show(ui, |ui, root| {
@@ -424,6 +513,9 @@ impl<'a> RawDevelopPanel<'a> {
                 rows.splits(ui, &words);
             });
             mixer::color_mixer(ui, &mut rows, &words);
+            section(&words.section_point_color, "point_color", false).show(ui, |ui, _| {
+                rows.point_color(ui, &words, point_selected);
+            });
             section(&words.section_black_and_white, "black_and_white", false).show(ui, |ui, _| {
                 rows.black_and_white(ui, &words);
             });
@@ -449,6 +541,7 @@ impl<'a> RawDevelopPanel<'a> {
             auto: pass.auto,
             demosaic: pass.demosaic,
             white: pass.white,
+            point: pass.point,
         }
     }
 }

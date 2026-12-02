@@ -56,7 +56,7 @@ use craft_ui::sections::{DialogRole, FooterButton};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
-pub use controls::{RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
+pub use controls::{PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
 pub use filmstrip::{FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
@@ -64,9 +64,9 @@ pub use source::{RawDevelopSource, RawPreviewRequest};
 pub use words::RawDevelopWords;
 
 pub use crate::raw::Demosaic;
-use crate::raw::RawDevelopSettings;
+use crate::raw::{MAX_POINT_COLORS, PointColorSample, RawDevelopSettings};
 use crate::ui::live_preview::settings_hash;
-use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeSettings};
+use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeReadout, ScopeSettings};
 
 /// The saved slot of the scope's settings, shared by every open of the workspace.
 const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
@@ -269,6 +269,8 @@ enum RawTool {
     Sampler,
     /// The White Balance tool: a click makes the pixel there grey.
     WhiteBalance,
+    /// The Point Color picker: a click picks the colour there for Point Color to change.
+    PointColor,
 }
 
 /// What a footer button does.
@@ -294,6 +296,10 @@ enum Action {
     White(WhiteBalancePick),
     /// A click of the White Balance tool, at a document point.
     WhiteAt([f64; 2]),
+    /// The Point Color section's picker, select or delete.
+    Point(PointPick),
+    /// A click of the Point Color picker, at a document point.
+    PointAt([f64; 2]),
     /// A filmstrip pick.
     Show(usize),
     /// Copy, Paste or Sync Settings, or Select All, by its key.
@@ -356,6 +362,8 @@ pub struct RawDevelopWorkspace {
     status: Option<Label>,
     /// The last White Balance click or Auto found nothing to read: the status line says so until the next one.
     white_unread: bool,
+    /// The Point Color sample the sliders change.
+    point_selected: Option<usize>,
     /// The settings Copy Settings kept, for Paste Settings.
     copied: Option<RawDevelopSettings>,
     /// The presets the app keeps, and the name being typed for a new one.
@@ -411,6 +419,7 @@ impl RawDevelopWorkspace {
             diagnostic: None,
             status: None,
             white_unread: false,
+            point_selected: None,
             copied: None,
             presets: Vec::new(),
             preset_draft: String::new(),
@@ -449,6 +458,7 @@ impl RawDevelopWorkspace {
         self.picks.keep(current);
         self.stand_in = None;
         self.diagnostic = None;
+        self.point_selected = None;
     }
 
     /// The presets listed in the Presets section, from the app. Saving or deleting one changes the list at once and
@@ -602,7 +612,7 @@ impl RawDevelopWorkspace {
         let Some(canvas) = self.canvas else { return };
         let size = [self.size.width, self.size.height];
         match self.tool {
-            RawTool::Hand | RawTool::WhiteBalance => {}
+            RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor => {}
             RawTool::Zoom => {
                 if let Some(zoom) = self.zoom_tool.as_mut() {
                     ToolHost::new().cancel(ctx, canvas, zoom, reason);
@@ -859,6 +869,38 @@ impl RawDevelopWorkspace {
         true
     }
 
+    /// Does what the Point Color section asked: the picker, a sample selected, or one deleted (a step named `name`).
+    fn point(&mut self, pick: PointPick, name: Arc<str>) {
+        match pick {
+            PointPick::Picker => self.tool = RawTool::PointColor,
+            PointPick::Select(at) => self.point_selected = (at < self.settings.point_colors.len()).then_some(at),
+            PointPick::Delete(at) => {
+                if at < self.settings.point_colors.len() {
+                    let mut next = self.settings.clone();
+                    next.point_colors.remove(at);
+                    self.point_selected = at.checked_sub(1).or((!next.point_colors.is_empty()).then_some(0));
+                    self.apply(next, name);
+                }
+            }
+        }
+    }
+
+    /// The Point Color picker's click at `at`: the colour there, as the picture shows it, kept as a new sample and
+    /// selected, as a step named `name`; the Hand tool comes back. False when there is nothing to read there or no room
+    /// for another sample.
+    fn point_at(&mut self, source: &dyn RawDevelopSource, at: [f64; 2], name: Arc<str>) -> bool {
+        self.tool = RawTool::Hand;
+        let Some(ScopeReadout::Rgb(rgb)) = source.sample(at, false, false) else { return false };
+        if self.settings.point_colors.len() >= MAX_POINT_COLORS || !rgb.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let mut next = self.settings.clone();
+        next.point_colors.push(PointColorSample::new(rgb.map(|v| v.clamp(0.0, 1.0))));
+        self.point_selected = Some(next.point_colors.len() - 1);
+        self.apply(next, name);
+        true
+    }
+
     /// Runs Auto: the settings the source picks, as one step named `name`.
     fn run_auto(&mut self, source: &dyn RawDevelopSource, name: Arc<str>) {
         let next = source.auto(&self.settings);
@@ -987,6 +1029,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         actions.borrow_mut().push(Action::Snapshot(pick));
                     }
                     let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
+                    if let Some(at) = w.point_selected {
+                        panel = panel.point_selected(at);
+                    }
                     if let Some(demosaic) = demosaic {
                         panel = panel.demosaic(demosaic);
                     }
@@ -998,6 +1043,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     }
                     if let Some(pick) = out.white {
                         queued.push(Action::White(pick));
+                    }
+                    if let Some(pick) = out.point {
+                        queued.push(Action::Point(pick));
                     }
                     if let Some(next) = out.demosaic {
                         w.demosaic = Some(next);
@@ -1107,7 +1155,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let mut picked = None;
                 let mut hover = None;
                 let mut canvas_id = None;
-                let mut white_at = None;
+                let (mut white_at, mut point_at) = (None, None);
 
                 Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
                     while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
@@ -1218,7 +1266,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 picture.set_clip_rect(clip.intersect(picture.clip_rect()));
                             }
                             let out = match tool {
-                                RawTool::Hand | RawTool::WhiteBalance => canvas.show(&mut picture),
+                                RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor => canvas.show(&mut picture),
                                 RawTool::Zoom => {
                                     let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
                                     zoom.options = navigation;
@@ -1237,6 +1285,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             if tool == RawTool::WhiteBalance && out.response.clicked() {
                                 white_at = out.hover.map(|point| [point.x, point.y]);
                             }
+                            if tool == RawTool::PointColor && out.response.clicked() {
+                                point_at = out.hover.map(|point| [point.x, point.y]);
+                            }
                             hover = out.hover.map(|point| [point.x, point.y]);
                         });
                     });
@@ -1252,6 +1303,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 if let Some(at) = white_at {
                     actions.borrow_mut().push(Action::WhiteAt(at));
+                }
+                if let Some(at) = point_at {
+                    actions.borrow_mut().push(Action::PointAt(at));
                 }
 
                 // The floating scope is a child dialog of the workspace; it shows the same state the strip does.
@@ -1296,6 +1350,15 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::WhiteAt(at) => {
                     let read = self.white_at(source, at, Arc::from(words.white_balance.as_str()));
                     self.white_unread = !read;
+                }
+                Action::Point(pick) => {
+                    if pick == PointPick::Picker {
+                        self.end_gesture(&ctx, CancelReason::Removed);
+                    }
+                    self.point(pick, Arc::from(words.point_step.as_str()));
+                }
+                Action::PointAt(at) => {
+                    self.point_at(source, at, Arc::from(words.point_step.as_str()));
                 }
                 Action::Show(index) => events.push(RawDevelopEvent::Show(index)),
                 Action::Settings(which) => {
@@ -1353,6 +1416,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("presets".to_owned(), self.presets.iter().map(|p| serde_json::Value::from(p.name.as_str())).collect());
             map.insert("compare".to_owned(), serde_json::Value::from(self.compare.key()));
             map.insert("compareSwapped".to_owned(), serde_json::Value::Bool(self.compare_swapped));
+            map.insert("pointSelected".to_owned(), self.point_selected.map_or(serde_json::Value::Null, serde_json::Value::from));
             map.insert("ratings".to_owned(), self.filmstrip.iter().map(|item| serde_json::Value::from(item.rating)).collect());
             map.insert("ratingFilter".to_owned(), serde_json::Value::from(self.rating_filter.key()));
             let snapshots = self.snapshots.get(&self.current).map_or(&[][..], Vec::as_slice);
@@ -1395,6 +1459,29 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             }
             "compareSwapped" => {
                 self.compare_swapped = flag(field, &value)?;
+                Ok(())
+            }
+            "pointColorAt" => {
+                let at = value
+                    .as_array()
+                    .and_then(|point| match point.as_slice() {
+                        [x, y] => Some([x.as_f64()?, y.as_f64()?]),
+                        _ => None,
+                    })
+                    .ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                if self.point_at(source, at, Arc::from(words.point_step.as_str())) {
+                    Ok(())
+                } else {
+                    Err(format!("{field}: {}", words.point_unreadable.as_str()))
+                }
+            }
+            "pointSelected" => {
+                let at = value
+                    .as_u64()
+                    .and_then(|at| usize::try_from(at).ok())
+                    .filter(|at| *at < self.settings.point_colors.len())
+                    .ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                self.point_selected = Some(at);
                 Ok(())
             }
             "rating" => {

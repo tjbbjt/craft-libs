@@ -116,6 +116,30 @@ craft_ui::words! {
         new_snapshot: "rawDevelop.newSnapshot" = "New Snapshot";
         /// The history step of going back to a snapshot.
         snapshot_step: "rawDevelop.snapshotStep" = "Snapshot";
+        /// The Point Color section's title.
+        section_point_color: "rawDevelop.sectionPointColor" = "Point Color";
+        /// The Point Color picker: a click on the picture picks the colour to change.
+        point_picker: "rawDevelop.pointPicker" = "Pick a Color";
+        /// The select of the colours picked.
+        point_samples: "rawDevelop.pointSamples" = "Color";
+        /// One colour picked, by its number.
+        point_sample: template "rawDevelop.pointSample" = "Color {n}";
+        /// Deletes the colour picked.
+        point_delete: "rawDevelop.pointDelete" = "Delete Color";
+        /// The colour's hue shift.
+        point_hue: "rawDevelop.pointHue" = "Hue Shift";
+        /// The colour's saturation shift.
+        point_saturation: "rawDevelop.pointSaturation" = "Saturation Shift";
+        /// The colour's luminance shift.
+        point_luminance: "rawDevelop.pointLuminance" = "Luminance Shift";
+        /// How far the colours within the range spread apart or draw together.
+        point_variance: "rawDevelop.pointVariance" = "Variance";
+        /// How far from the colour the change reaches.
+        point_range: "rawDevelop.pointRange" = "Range";
+        /// The history step of picking a colour.
+        point_step: "rawDevelop.pointStep" = "Point Color";
+        /// The Point Color picker found no colour to pick, or every sample is taken.
+        point_unreadable: "rawDevelop.pointUnreadable" = "No colour could be picked there, or eight colours are already picked";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.
