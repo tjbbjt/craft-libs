@@ -934,3 +934,35 @@ fn the_crop_tool_draws_a_crop_and_the_section_turns_the_raw() {
     let back = fields(&host);
     assert_eq!((back["quarterTurns"].clone(), back["straighten"].clone()), (serde_json::json!(0), serde_json::json!(0.0)));
 }
+
+/// A section's Reset puts its settings back in one step; its eye leaves them out of the picture and Open, which the
+/// settings keep.
+#[test]
+fn a_sections_reset_and_eye_act_on_its_settings_only() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let set = |fixture: &mut Fixture, field: &str, value: serde_json::Value| {
+        host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value).expect(field);
+        fixture.idle(4);
+    };
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields")
+    };
+    set(&mut fixture, "exposure", serde_json::json!(1.0));
+    set(&mut fixture, "sharpenAmount", serde_json::json!(80.0));
+    let eye = fixture.by_label("Hide Basic in the Picture").expect("Basic's eye");
+    fixture.click(&eye).idle(4);
+    let hidden = fields(&host);
+    assert_eq!((hidden["hidden"].clone(), hidden["exposure"].as_f64()), (serde_json::json!(["basic"]), Some(1.0)), "hidden, and kept");
+    let reset = fixture.by_label("Reset Basic").expect("Basic's Reset");
+    fixture.click(&reset).idle(4);
+    let back = fields(&host);
+    assert_eq!((back["exposure"].as_f64(), back["sharpenAmount"].as_f64()), (Some(0.0), Some(80.0)), "Basic only");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::Z, Modifiers::COMMAND).idle(4);
+    assert_eq!(fields(&host)["exposure"].as_f64(), Some(1.0), "in one step");
+}

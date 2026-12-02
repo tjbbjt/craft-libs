@@ -134,6 +134,28 @@ craft_ui::words! {
         new_snapshot: "rawDevelop.newSnapshot" = "New Snapshot";
         /// The history step of going back to a snapshot.
         snapshot_step: "rawDevelop.snapshotStep" = "Snapshot";
+        /// The settings column's rail: the panes beside it.
+        rail: "rawDevelop.rail" = "Panes";
+        /// The Edit pane: the develop sections.
+        pane_edit: "rawDevelop.paneEdit" = "Edit";
+        /// The black and white toggle in the Edit pane's header, short.
+        black_and_white_short: "rawDevelop.blackAndWhiteShort" = "B&W";
+        /// The Basic section: white balance, tone and presence.
+        section_basic: "rawDevelop.sectionBasic" = "Basic";
+        /// A section's Reset, by the section's title.
+        reset_section: template "rawDevelop.resetSection" = "Reset {section}";
+        /// A section's eye, on: leaves its settings out of the picture.
+        hide_section: template "rawDevelop.hideSection" = "Hide {section} in the Picture";
+        /// A section's eye, off: puts its settings back in the picture.
+        show_section: template "rawDevelop.showSection" = "Show {section} in the Picture";
+        /// The Color Mixer's select of what it shows.
+        mixer_adjust: "rawDevelop.mixerAdjust" = "Adjust";
+        /// The Color Mixer showing the bands' rows of one property.
+        mixer_mode_bands: "rawDevelop.mixerModeBands" = "Hue, Saturation and Luminance";
+        /// The Color Mixer showing one band's three rows.
+        mixer_mode_color: "rawDevelop.mixerModeColor" = "One Color";
+        /// The Color Mixer's tab of all three properties.
+        mixer_all: "rawDevelop.mixerAll" = "All";
         /// The Crop section's title.
         section_crop: "rawDevelop.sectionCrop" = "Crop and Rotate";
         /// The Crop tool: a drag on the picture draws, sizes or moves the crop.

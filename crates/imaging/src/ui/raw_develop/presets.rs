@@ -7,12 +7,12 @@ use craft_ui::buttons::Button;
 use craft_ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::form::Field;
 use craft_ui::layout_components::Row;
+use craft_ui::sections::Section;
 use craft_ui::text::TextField;
 use egui::Ui;
 
 use craft_ui::runtime::env::Label;
 
-use super::controls::section;
 use super::words::RawDevelopWords;
 use crate::raw::RawDevelopSettings;
 
@@ -44,11 +44,11 @@ pub(super) enum PresetPick {
     Delete(usize),
 }
 
-/// The words and the remembered name of a list of named settings: the Presets section or the Snapshots one.
+/// The words and the salt of a list of named settings: the Presets pane or the Snapshots one.
 pub(super) struct NamedList<'a> {
     /// The section's title.
     pub(super) title: &'a Label,
-    /// The section's name for its remembered open state, and the salt of its controls' ids.
+    /// The salt of its controls' ids.
     pub(super) key: &'static str,
     /// The name field's label.
     pub(super) name: &'a Label,
@@ -77,7 +77,8 @@ pub(super) fn presets(ui: &mut Ui, words: &RawDevelopWords, list: &[RawPreset], 
 /// A section of named settings, as [`presets`] describes, with the words of `kind`.
 pub(super) fn named_list(ui: &mut Ui, words: &RawDevelopWords, kind: &NamedList<'_>, list: &[RawPreset], draft: &mut String) -> Option<PresetPick> {
     let mut pick = None;
-    section(kind.title, kind.key, false).show(ui, |ui, _| {
+    // Its own pane: always open, under its title.
+    Section::fixed(kind.title.clone()).show(ui, |ui, _| {
         for (index, preset) in list.iter().enumerate() {
             Row::new().show(ui, |ui, _| {
                 if clicked(&Button::new(preset.name.clone()).id_salt((kind.key, index)).show(ui)) {

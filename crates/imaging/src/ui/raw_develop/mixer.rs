@@ -2,12 +2,13 @@
 
 use craft_ui::choice::Segmented;
 use craft_ui::contract::{Bind, Entry, Show as _, ShowContainer as _};
+use craft_ui::pickers::Select;
 use craft_ui::runtime::env::Label;
 use craft_ui::sections::{HeaderStrength, Section};
 use craft_ui::style::DataColor;
 use egui::{Color32, Ui};
 
-use super::controls::{GRADING_TAIL, Rows, section};
+use super::controls::{GRADING_TAIL, Rows};
 use super::words::RawDevelopWords;
 use crate::raw::{GradeWheel, RawDevelopSettings};
 
@@ -27,6 +28,15 @@ enum MixerTab {
 }
 
 impl MixerTab {
+    /// The tab's word.
+    fn word(self, words: &RawDevelopWords) -> &Label {
+        match self {
+            MixerTab::Hue => &words.mixer_hue,
+            MixerTab::Saturation => &words.mixer_saturation,
+            MixerTab::Luminance => &words.mixer_luminance,
+        }
+    }
+
     /// What a drag on the picture changes while this tab is shown.
     fn target(self) -> super::targeted::TargetMode {
         match self {
@@ -86,31 +96,112 @@ const WHEELS: [Wheel; 4] = [
     Wheel { word: |w| &w.wheel_global, get: |s| &s.grade_global, get_mut: |s| &mut s.grade_global },
 ];
 
-/// The Color Mixer section: the Hue, Saturation and Luminance tabs over the eight bands. The tabs keep the chosen tab,
-/// Hue until one is picked.
-pub(super) fn color_mixer(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelopWords) {
-    section(&words.section_color_mixer, "color_mixer", false).show(ui, |ui, _| {
-        let tabs = [
-            Entry::new(MixerTab::Hue, words.mixer_hue.clone()),
-            Entry::new(MixerTab::Saturation, words.mixer_saturation.clone()),
-            Entry::new(MixerTab::Luminance, words.mixer_luminance.clone()),
-        ];
-        let shown = Segmented::new(words.section_color_mixer.clone(), Bind::kept().reset(MixerTab::Hue), &tabs).show(ui);
-        let kept = shown.shown.as_ref().and_then(|held| held.same()).map(|tab| **tab);
-        let tab = shown.value().copied().or(kept).unwrap_or(MixerTab::Hue);
-        rows.drag_on_picture(ui, words, tab.target());
-        let (get, set) = tab.accessors();
-        let (base, defaults) = (rows.base, rows.defaults);
-        for (k, (word, hue)) in BANDS.iter().enumerate() {
-            let stops = Some(band_stops(tab, *hue));
-            rows.slider(ui, word(words), get(base, k), get(defaults, k), -100.0..=100.0, 1.0, stops, move |settings, v| set(settings, k, v));
-        }
-    });
+/// What the Color Mixer shows: the eight bands' rows of one property, or of all three; one band's three rows, picked
+/// by its colour; or the colours picked on the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum MixerMode {
+    Bands,
+    Color,
+    Point,
 }
 
-/// The Color Grading section: Hue, Saturation and Luminance rows for each wheel, then Blending and Balance.
+/// The Color Mixer's body: an Adjust select (the bands, one colour, or Point Color), then its rows. In black and white
+/// the mix of the bands shows instead, with Auto Mix.
+pub(super) fn color_mixer(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelopWords, point_selected: Option<usize>) {
+    if rows.base.convert_to_grayscale {
+        rows.gray_mix(ui, words);
+        return;
+    }
+    let modes = [
+        Entry::new(MixerMode::Bands, words.mixer_mode_bands.clone()),
+        Entry::new(MixerMode::Color, words.mixer_mode_color.clone()),
+        Entry::new(MixerMode::Point, words.section_point_color.clone()),
+    ];
+    let picked = Select::new(words.mixer_adjust.clone(), Bind::kept().reset(MixerMode::Bands), &modes).id_salt("mixer-mode").show(ui);
+    let kept = picked.shown.as_ref().and_then(|held| held.same()).map(|mode| **mode);
+    match picked.value().copied().or(kept).unwrap_or(MixerMode::Bands) {
+        MixerMode::Bands => bands(ui, rows, words),
+        MixerMode::Color => one_color(ui, rows, words),
+        MixerMode::Point => rows.point_color(ui, words, point_selected),
+    }
+}
+
+/// The bands' rows of the tab shown: Hue, Saturation, Luminance, or All three in turn. Drag on Picture changes the
+/// tab's property (Saturation for All).
+fn bands(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelopWords) {
+    let tabs = [
+        Entry::new(Some(MixerTab::Hue), words.mixer_hue.clone()),
+        Entry::new(Some(MixerTab::Saturation), words.mixer_saturation.clone()),
+        Entry::new(Some(MixerTab::Luminance), words.mixer_luminance.clone()),
+        Entry::new(None, words.mixer_all.clone()),
+    ];
+    let shown = Segmented::new(words.section_color_mixer.clone(), Bind::kept().reset(Some(MixerTab::Hue)), &tabs).show(ui);
+    let kept = shown.shown.as_ref().and_then(|held| held.same()).map(|tab| **tab);
+    let tab = shown.value().copied().or(kept).unwrap_or(Some(MixerTab::Hue));
+    rows.drag_on_picture(ui, words, tab.unwrap_or(MixerTab::Saturation).target());
+    let shown_tabs: Vec<MixerTab> = tab.map_or_else(|| vec![MixerTab::Hue, MixerTab::Saturation, MixerTab::Luminance], |t| vec![t]);
+    let all = shown_tabs.len() > 1;
+    let (base, defaults) = (rows.base, rows.defaults);
+    for tab in shown_tabs {
+        let (get, set) = tab.accessors();
+        if all {
+            Section::fixed(tab.word(words).clone()).strength(HeaderStrength::Caption).show(ui, |ui, _| {
+                for (k, (word, hue)) in BANDS.iter().enumerate() {
+                    let stops = Some(band_stops(tab, *hue));
+                    rows.slider(ui, word(words), get(base, k), get(defaults, k), -100.0..=100.0, 1.0, stops, move |settings, v| set(settings, k, v));
+                }
+            });
+        } else {
+            for (k, (word, hue)) in BANDS.iter().enumerate() {
+                let stops = Some(band_stops(tab, *hue));
+                rows.slider(ui, word(words), get(base, k), get(defaults, k), -100.0..=100.0, 1.0, stops, move |settings, v| set(settings, k, v));
+            }
+        }
+    }
+}
+
+/// One band at a time: a swatch per band (its colour, and its name for a screen reader and as a tooltip), then the
+/// picked band's Hue, Saturation and Luminance.
+fn one_color(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelopWords) {
+    let id = ui.make_persistent_id("raw-develop-mixer-band");
+    let mut band: usize = ui.data(|d| d.get_temp(id)).unwrap_or(0);
+    ui.horizontal(|ui| {
+        for (k, (word, hue)) in BANDS.iter().enumerate() {
+            let side = ui.spacing().interact_size.y;
+            let (rect, response) = ui.allocate_exact_size(egui::vec2(side, side), egui::Sense::click());
+            let name = word(words).as_str().to_owned();
+            let selected = band == k;
+            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, selected, &name));
+            let response = response.on_hover_text(&name);
+            let color = Color32::from(egui::ecolor::Hsva::new((hue / 360.0).rem_euclid(1.0), 0.85, 0.95, 1.0));
+            let radius = rect.height() * 0.32;
+            let painter = ui.painter();
+            painter.circle_stroke(rect.center(), radius, egui::Stroke::new(2.0, color));
+            if selected {
+                painter.circle_filled(rect.center(), radius * 0.55, color);
+                painter.circle_stroke(rect.center(), radius + 3.0, egui::Stroke::new(1.0, ui.visuals().strong_text_color()));
+            }
+            if response.has_focus() {
+                painter.circle_stroke(rect.center(), radius + 4.0, ui.visuals().selection.stroke);
+            }
+            if response.clicked() {
+                band = k;
+            }
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(id, band));
+    let Some(&(_, hue)) = BANDS.get(band) else { return };
+    let (base, defaults) = (rows.base, rows.defaults);
+    for tab in [MixerTab::Hue, MixerTab::Saturation, MixerTab::Luminance] {
+        let (get, set) = tab.accessors();
+        let stops = Some(band_stops(tab, hue));
+        rows.slider(ui, tab.word(words), get(base, band), get(defaults, band), -100.0..=100.0, 1.0, stops, move |settings, v| set(settings, band, v));
+    }
+}
+
+/// The Color Grading section's body: Hue, Saturation and Luminance rows for each wheel, then Blending and Balance.
 pub(super) fn color_grading(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelopWords) {
-    section(&words.section_color_grading, "color_grading", false).show(ui, |ui, _| {
+    {
         for wheel in WHEELS {
             Section::fixed((wheel.word)(words).clone()).strength(HeaderStrength::Caption).show(ui, |ui, _| {
                 let (now, was) = ((wheel.get)(rows.base), (wheel.get)(rows.defaults));
@@ -121,5 +212,5 @@ pub(super) fn color_grading(ui: &mut Ui, rows: &mut Rows<'_>, words: &RawDevelop
             });
         }
         rows.table(ui, words, GRADING_TAIL);
-    });
+    }
 }

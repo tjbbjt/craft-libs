@@ -2,10 +2,9 @@
 
 use std::ops::RangeInclusive;
 
-use craft_behavior::EditEvents;
-use craft_theme::TypeRole;
-use craft_ui::buttons::Button;
-use craft_ui::choice::Checkbox;
+use craft_behavior::{EditEvent, EditEvents, IconId, Mixed};
+use craft_theme::{ControlSize, TypeRole};
+use craft_ui::buttons::{Button, IconButton, ToggleButton};
 use craft_ui::contract::{Bind, EditResponse, Entry, NoValue, Outcome, Pattern, Props, SaveKey, Show as _, ShowContainer as _, clicked};
 use craft_ui::display::Text;
 use craft_ui::form::SliderField;
@@ -19,6 +18,7 @@ use egui::{Color32, Response, Ui};
 
 use super::Demosaic;
 use super::mixer;
+use super::sections::DevelopSection;
 use super::targeted::TargetMode;
 use super::words::RawDevelopWords;
 use crate::raw::{MAX_POINT_COLORS, PointColorSample, RawDevelopSettings, VignetteStyle};
@@ -48,6 +48,8 @@ pub struct RawDevelopPanelOutput {
     pub geometry: Option<GeometryPick>,
     /// A Drag on the Picture button was pressed: the drag changes this.
     pub targeted: Option<TargetMode>,
+    /// A section's eye was clicked: its effect shows again, or goes.
+    pub toggled: Option<DevelopSection>,
 }
 
 /// What the Crop section asks of the workspace.
@@ -219,13 +221,14 @@ pub(super) const LIGHT: &[Slider] = &[
     slider!(blacks, -100.0, 100.0),
 ];
 
-const COLOR: &[Slider] = &[
-    slider!(temperature, -100.0, 100.0, 1.0, Some(temperature_stops)),
-    slider!(tint, -100.0, 100.0, 1.0, Some(tint_stops)),
-    slider!(vibrance, -100.0, 100.0),
-    slider!(saturation, -100.0, 100.0),
-];
+/// White balance's two sliders.
+const COLOR_TEMPERATURE: &[Slider] =
+    &[slider!(temperature, -100.0, 100.0, 1.0, Some(temperature_stops)), slider!(tint, -100.0, 100.0, 1.0, Some(tint_stops))];
 
+/// Vibrance and Saturation, last in Basic.
+const PRESENCE: &[Slider] = &[slider!(vibrance, -100.0, 100.0), slider!(saturation, -100.0, 100.0)];
+
+/// Texture, Clarity and Dehaze, after the tone rows in Basic.
 const EFFECTS: &[Slider] = &[slider!(texture, -100.0, 100.0), slider!(clarity, -100.0, 100.0), slider!(dehaze, -100.0, 100.0)];
 
 const VIGNETTE: &[Slider] = &[
@@ -265,7 +268,7 @@ pub(super) const GRADING_TAIL: &[Slider] = &[slider!(grade_blending: blending, 0
 const CALIBRATION: &[Slider] = &[slider!(shadow_tint, -100.0, 100.0)];
 
 /// Every table of plain rows.
-const TABLES: [&[Slider]; 9] = [LIGHT, COLOR, EFFECTS, VIGNETTE, GRAIN, CURVE_REGIONS, DETAIL, GRADING_TAIL, CALIBRATION];
+const TABLES: [&[Slider]; 10] = [LIGHT, COLOR_TEMPERATURE, PRESENCE, EFFECTS, VIGNETTE, GRAIN, CURVE_REGIONS, DETAIL, GRADING_TAIL, CALIBRATION];
 
 /// The label word of the one row that edits the settings field `field` (its serde name, as the automation surface
 /// writes it); `None` for a field no one row edits.
@@ -332,6 +335,7 @@ struct Pass {
     auto_mix: bool,
     geometry: Option<GeometryPick>,
     targeted: Option<TargetMode>,
+    toggled: Option<DevelopSection>,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -375,6 +379,21 @@ impl<'p> Rows<'p> {
             self.pass.edit.extend(lift(shown.events, self.base, &|settings: &mut RawDevelopSettings, v: f64| set(settings, v as f32)));
         }
         shift_double
+    }
+
+    /// The Edit pane's header: its title, Auto (the tone from the picture) and the black and white toggle.
+    fn edit_header(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
+        Row::new().show(ui, |ui, _| {
+            Text::new(words.pane_edit.clone()).role(TypeRole::Heading).show(ui);
+            if clicked(&Button::new(words.auto.clone()).id_salt("auto").size(ControlSize::Sm).show(ui)) {
+                self.pass.auto = true;
+            }
+            let gray = ToggleButton::new(words.black_and_white_short.clone(), Bind::given(self.base.convert_to_grayscale))
+                .description(words.convert_to_grayscale.clone())
+                .id_salt("black-and-white")
+                .show(ui);
+            self.pass.edit.extend(lift(gray.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
+        });
     }
 
     /// A Drag on the Picture button: pressed, a drag on the picture changes `mode`'s band values.
@@ -434,12 +453,7 @@ impl<'p> Rows<'p> {
 
     /// The Black and White section: the switch, then the mix of the eight colours while it is on (how light each
     /// colour turns in grey).
-    fn black_and_white(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
-        let check = Checkbox::new(Bind::given(self.base.convert_to_grayscale)).label(words.convert_to_grayscale.clone()).show(ui);
-        self.pass.edit.extend(lift(check.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
-        if !self.base.convert_to_grayscale {
-            return;
-        }
+    pub(super) fn gray_mix(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         if clicked(&Button::new(words.auto_mix.clone()).id_salt("auto-gray-mix").show(ui)) {
             self.pass.auto_mix = true;
         }
@@ -462,7 +476,7 @@ impl<'p> Rows<'p> {
 
     /// The Point Color section: the picker, a select of the samples picked, the selected one's Delete, then its Hue,
     /// Saturation and Luminance shifts, Variance and Range.
-    fn point_color(&mut self, ui: &mut Ui, words: &RawDevelopWords, selected: Option<usize>) {
+    pub(super) fn point_color(&mut self, ui: &mut Ui, words: &RawDevelopWords, selected: Option<usize>) {
         let count = self.base.point_colors.len();
         if count < MAX_POINT_COLORS && clicked(&Button::new(words.point_picker.clone()).id_salt("point-picker").show(ui)) {
             self.pass.point = Some(PointPick::Picker);
@@ -592,8 +606,66 @@ impl<'p> Rows<'p> {
     }
 }
 
+/// A develop section of the Edit pane: its title, and on its header the eye (off leaves the section's settings out of
+/// the picture, which keeps them) and Reset (its settings back to their defaults, one history step; off while they
+/// are). The body is `body`.
+#[allow(clippy::too_many_arguments)]
+fn develop_section(
+    ui: &mut Ui,
+    rows: &mut Rows<'_>,
+    words: &RawDevelopWords,
+    which: DevelopSection,
+    hidden: bool,
+    open: bool,
+    body: impl FnOnce(&mut Ui, &mut Rows<'_>),
+) {
+    let title = section_title(words, which);
+    let changed = !which.at_rest(rows.base, rows.defaults);
+    let (mut reset, mut toggled) = (false, false);
+    let mut body = Some(body);
+    section(title, which.name(), open)
+        .controls(|ui, _| {
+            let (icon, word) = if hidden { ("eye_off", &words.show_section) } else { ("eye", &words.hide_section) };
+            let name = word.fill(&[("section", title.as_str())]);
+            if clicked(&IconButton::new(IconId::new(icon)).label(name).id_salt((which.name(), "eye")).selected(!hidden).show(ui)) {
+                toggled = true;
+            }
+            let name = words.reset_section.fill(&[("section", title.as_str())]);
+            if clicked(&IconButton::new(IconId::new("reset")).label(name).id_salt((which.name(), "reset")).enabled(changed).show(ui)) {
+                reset = true;
+            }
+        })
+        .show(ui, |ui, _| {
+            if let Some(body) = body.take() {
+                body(ui, rows);
+            }
+        });
+    if reset {
+        let mut next = rows.base.clone();
+        which.reset(&mut next, rows.defaults);
+        let name: std::sync::Arc<str> = std::sync::Arc::from(words.reset_section.fill(&[("section", title.as_str())]).as_str());
+        rows.pass.edit.push(EditEvent::set(Mixed::Same(rows.base.clone()), next, name, None));
+    }
+    if toggled {
+        rows.pass.toggled = Some(which);
+    }
+}
+
+/// A develop section's title.
+fn section_title(words: &RawDevelopWords, which: DevelopSection) -> &Label {
+    match which {
+        DevelopSection::Basic => &words.section_basic,
+        DevelopSection::Curve => &words.section_curve,
+        DevelopSection::Detail => &words.section_detail,
+        DevelopSection::ColorMixer => &words.section_color_mixer,
+        DevelopSection::ColorGrading => &words.section_color_grading,
+        DevelopSection::Effects => &words.section_effects,
+        DevelopSection::Calibration => &words.section_calibration,
+    }
+}
+
 /// A collapsible section whose open state is remembered under `craft_imaging.raw_develop.section.<name>`.
-pub(super) fn section(label: &Label, name: &str, open: bool) -> Section<'static> {
+pub(super) fn section<'a>(label: &Label, name: &str, open: bool) -> Section<'a> {
     Section::new(label.clone()).remember(SaveKey::named(format!("craft_imaging.raw_develop.section.{name}"))).initially_open(open)
 }
 
@@ -609,69 +681,86 @@ pub struct RawDevelopPanel<'a> {
     /// The Point Color sample the sliders change.
     #[prop]
     point_selected: Option<usize>,
-    /// The picture's size in pixels, for a raw being opened: the Crop section shows.
+    /// The picture's size in pixels, for a raw being opened: the Crop pane can show.
     #[prop]
     geometry: Option<[u32; 2]>,
+    /// The pane shown: the develop sections, or the crop.
+    #[prop]
+    pane: RawPane,
+    /// The sections whose eye is off: the picture goes without them.
+    #[prop]
+    hidden: Vec<DevelopSection>,
+}
+
+/// The panes of the settings column, picked on the rail beside it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RawPane {
+    /// The develop sections.
+    #[default]
+    Edit,
+    /// Crop and Rotate (a raw being opened).
+    Crop,
+    /// The presets.
+    Presets,
+    /// The snapshots.
+    Snapshots,
 }
 
 impl<'a> RawDevelopPanel<'a> {
     /// The panel over `settings`.
     pub fn new(settings: Bind<'a, RawDevelopSettings>) -> Self {
-        RawDevelopPanel { settings, demosaic: None, point_selected: None, geometry: None }
+        RawDevelopPanel { settings, demosaic: None, point_selected: None, geometry: None, pane: RawPane::Edit, hidden: Vec::new() }
     }
 
     /// Draws the sections. A body that runs twice in one pass (the measuring run, then the real one) builds its rows
     /// afresh each run; only the real run sees input, so the edit is the real run's.
     pub fn show(self, ui: &mut Ui) -> RawDevelopPanelOutput {
-        let Self { mut settings, demosaic, point_selected, geometry } = self;
+        let Self { mut settings, demosaic, point_selected, geometry, pane, hidden } = self;
         let words = Env::of(ui).words::<RawDevelopWords>();
         let defaults = RawDevelopSettings::default();
         let shown = Stack::new().show(ui, |ui, root| {
             let Some(base) = settings.reborrow().read(root).and_then(|held| held.same().cloned()) else { return Pass::default() };
             let mut rows = Rows::new(&base, &defaults);
-            if let Some(size) = geometry {
-                section(&words.section_crop, "crop", false).show(ui, |ui, _| {
-                    rows.crop(ui, &words, size);
+            if let Some(size) = geometry.filter(|_| pane == RawPane::Crop) {
+                rows.crop(ui, &words, size);
+            }
+            if pane == RawPane::Edit {
+                rows.edit_header(ui, &words);
+                let eye = |section: DevelopSection| hidden.contains(&section);
+                develop_section(ui, &mut rows, &words, DevelopSection::Basic, eye(DevelopSection::Basic), true, |ui, rows| {
+                    rows.white_balance(ui, &words);
+                    rows.table(ui, &words, COLOR_TEMPERATURE);
+                    rows.table(ui, &words, LIGHT);
+                    rows.table(ui, &words, EFFECTS);
+                    rows.table(ui, &words, PRESENCE);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::Curve, eye(DevelopSection::Curve), false, |ui, rows| {
+                    rows.curve(ui, &words.section_curve);
+                    rows.table(ui, &words, CURVE_REGIONS);
+                    rows.splits(ui, &words);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::Detail, eye(DevelopSection::Detail), false, |ui, rows| {
+                    if let Some(current) = demosaic {
+                        rows.demosaic(ui, &words, current);
+                    }
+                    rows.table(ui, &words, DETAIL);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::ColorMixer, eye(DevelopSection::ColorMixer), false, |ui, rows| {
+                    mixer::color_mixer(ui, rows, &words, point_selected);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::ColorGrading, eye(DevelopSection::ColorGrading), false, |ui, rows| {
+                    mixer::color_grading(ui, rows, &words);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::Effects, eye(DevelopSection::Effects), false, |ui, rows| {
+                    rows.vignette_style(ui, &words);
+                    rows.table(ui, &words, VIGNETTE);
+                    rows.table(ui, &words, GRAIN);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::Calibration, eye(DevelopSection::Calibration), false, |ui, rows| {
+                    rows.calibration(ui, &words);
                 });
             }
-            section(&words.section_light, "light", true).show(ui, |ui, _| {
-                if clicked(&Button::new(words.auto.clone()).id_salt("auto").show(ui)) {
-                    rows.pass.auto = true;
-                }
-                rows.table(ui, &words, LIGHT);
-            });
-            section(&words.section_color, "color", false).show(ui, |ui, _| {
-                rows.white_balance(ui, &words);
-                rows.table(ui, &words, COLOR);
-            });
-            section(&words.section_effects, "effects", false).show(ui, |ui, _| {
-                rows.table(ui, &words, EFFECTS);
-                rows.vignette_style(ui, &words);
-                rows.table(ui, &words, VIGNETTE);
-                rows.table(ui, &words, GRAIN);
-            });
-            section(&words.section_curve, "curve", false).show(ui, |ui, _| {
-                rows.curve(ui, &words.section_curve);
-                rows.table(ui, &words, CURVE_REGIONS);
-                rows.splits(ui, &words);
-            });
-            mixer::color_mixer(ui, &mut rows, &words);
-            section(&words.section_point_color, "point_color", false).show(ui, |ui, _| {
-                rows.point_color(ui, &words, point_selected);
-            });
-            section(&words.section_black_and_white, "black_and_white", false).show(ui, |ui, _| {
-                rows.black_and_white(ui, &words);
-            });
-            mixer::color_grading(ui, &mut rows, &words);
-            section(&words.section_detail, "detail", false).show(ui, |ui, _| {
-                if let Some(current) = demosaic {
-                    rows.demosaic(ui, &words, current);
-                }
-                rows.table(ui, &words, DETAIL);
-            });
-            section(&words.section_calibration, "calibration", false).show(ui, |ui, _| {
-                rows.calibration(ui, &words);
-            });
             for event in &rows.pass.edit {
                 settings.reborrow().write(root, event);
             }
@@ -689,6 +778,7 @@ impl<'a> RawDevelopPanel<'a> {
             auto_mix: pass.auto_mix,
             geometry: pass.geometry,
             targeted: pass.targeted,
+            toggled: pass.toggled,
         }
     }
 }

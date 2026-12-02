@@ -21,6 +21,7 @@ mod mixer;
 mod presets;
 mod preview;
 pub(crate) mod scopes;
+mod sections;
 mod source;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
@@ -34,10 +35,10 @@ use std::time::Duration;
 
 use craft_behavior::edit_history::Step;
 use craft_behavior::kurbo::Rect as DocRect;
-use craft_behavior::{CancelReason, EditEvent, EditHistory, Mixed, PixelSize};
+use craft_behavior::{CancelReason, EditEvent, EditHistory, IconId, Mixed, PixelSize};
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
 use craft_theme::TypeRole;
-use craft_ui::buttons::Button;
+use craft_ui::buttons::{Button, IconButton};
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
 use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::dialog::{
@@ -59,10 +60,11 @@ use craft_ui::sections::{DialogRole, FooterButton};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
-pub use controls::{AutoPoint, GeometryPick, PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
+pub use controls::{AutoPoint, GeometryPick, PointPick, RawDevelopPanel, RawDevelopPanelOutput, RawPane, WhiteBalancePick};
 pub use filmstrip::{ColorLabel, FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
+pub use sections::{DevelopSection, without_hidden};
 pub use source::{RawDevelopSource, RawPreviewRequest};
 pub use targeted::TargetMode;
 pub use words::RawDevelopWords;
@@ -332,6 +334,10 @@ enum Action {
     Crop([f32; 4]),
     /// A Drag on Picture button.
     Targeted(TargetMode),
+    /// A section's eye.
+    Toggle(DevelopSection),
+    /// A pane picked on the rail.
+    Pane(RawPane),
     /// A filmstrip pick.
     Show(usize),
     /// Copy, Paste or Sync Settings, or Select All, by its key.
@@ -377,6 +383,7 @@ fn panel_actions(out: RawDevelopPanelOutput, queued: &mut Vec<Action>) -> Option
         out.auto_mix.then_some(Action::AutoMix),
         out.geometry.map(Action::Geometry),
         out.targeted.map(Action::Targeted),
+        out.toggled.map(Action::Toggle),
     ];
     queued.extend(asks.into_iter().flatten());
     out.demosaic
@@ -423,6 +430,10 @@ pub struct RawDevelopWorkspace {
     sampler_cache: SamplerCache,
     /// The Crop tool's drag.
     crop_drag: crop::CropDrag,
+    /// The pane the settings column shows.
+    pane: RawPane,
+    /// The sections whose eye is off: the picture and Open go without them; the settings keep them.
+    hidden: Vec<DevelopSection>,
     /// Drag on Picture's drag, and while one runs the settings at its press and the bands of the colour pressed.
     target_drag: targeted::TargetDrag,
     target_held: Option<(RawDevelopSettings, [f32; 8])>,
@@ -490,6 +501,8 @@ impl RawDevelopWorkspace {
             sampler_tool: ColorSamplerTool::new(),
             sampler_cache: SamplerCache::default(),
             crop_drag: crop::CropDrag::default(),
+            pane: RawPane::Edit,
+            hidden: Vec::new(),
             target_drag: targeted::TargetDrag::default(),
             target_held: None,
             diagnostic: None,
@@ -537,6 +550,11 @@ impl RawDevelopWorkspace {
         self.stand_in = None;
         self.diagnostic = None;
         self.point_selected = None;
+        // Nothing of the raw being left goes on to this one: a drag under way, a note about it.
+        self.crop_drag = crop::CropDrag::default();
+        self.target_drag = targeted::TargetDrag::default();
+        self.target_held = None;
+        (self.white_unread, self.mix_unread) = (false, false);
     }
 
     /// The presets listed in the Presets section, from the app. Saving or deleting one changes the list at once and
@@ -679,7 +697,13 @@ impl RawDevelopWorkspace {
 
     /// The result the button `finish` answers.
     fn result(&self, finish: RawFinish) -> RawDevelopResult {
-        RawDevelopResult { finish, settings: self.settings.clone(), demosaic: self.demosaic, picked: self.picks.chosen().to_vec() }
+        // What the picture showed: the sections whose eye is off are left out.
+        RawDevelopResult {
+            finish,
+            settings: without_hidden(&self.settings, &self.hidden),
+            demosaic: self.demosaic,
+            picked: self.picks.chosen().to_vec(),
+        }
     }
 
     /// The part of the picture the preview shows, in document pixels, and the zoom (screen pixels per document
@@ -1186,7 +1210,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         plan.push((Footer::Cancel, FooterButton::new(common.cancel.clone(), DialogRole::Cancel)));
         let (kinds, buttons): (Vec<Footer>, Vec<FooterButton>) = plan.into_iter().unzip();
 
-        let settings_hash_key = settings_hash(&[format!("{:?}", (&self.settings, self.demosaic)).as_bytes()]);
+        let settings_hash_key = settings_hash(&[format!("{:?}", (&self.settings, self.demosaic, &self.hidden)).as_bytes()]);
         let can_step = (self.history.can_undo(), self.history.can_redo());
         let actions = RefCell::new(Vec::<Action>::new());
         let output_line = self.output_line.clone();
@@ -1244,14 +1268,23 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     if let Some(info) = &w.shot_info {
                         Text::new(info.clone()).role(TypeRole::Caption).show(ui);
                     }
-                    if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
-                        actions.borrow_mut().push(Action::Preset(pick));
+                    match w.pane {
+                        RawPane::Presets => {
+                            if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
+                                actions.borrow_mut().push(Action::Preset(pick));
+                            }
+                        }
+                        RawPane::Snapshots => {
+                            let snapshots = w.snapshots.get(&w.current).map_or(&[][..], Vec::as_slice);
+                            if let Some(pick) =
+                                presets::named_list(ui, &words, &presets::NamedList::snapshots(&words), snapshots, &mut w.snapshot_draft)
+                            {
+                                actions.borrow_mut().push(Action::Snapshot(pick));
+                            }
+                        }
+                        RawPane::Edit | RawPane::Crop => {}
                     }
-                    let snapshots = w.snapshots.get(&w.current).map_or(&[][..], Vec::as_slice);
-                    if let Some(pick) = presets::named_list(ui, &words, &presets::NamedList::snapshots(&words), snapshots, &mut w.snapshot_draft) {
-                        actions.borrow_mut().push(Action::Snapshot(pick));
-                    }
-                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
+                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone())).pane(w.pane).hidden(w.hidden.clone());
                     if let Some(at) = w.point_selected {
                         panel = panel.point_selected(at);
                     }
@@ -1265,6 +1298,26 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         w.demosaic = Some(next);
                     }
                     w.floating = floating;
+                });
+                // The rail of panes at the column's outer edge, as an icon a pane.
+                let opening = w.target == RawTarget::OpenRaw;
+                FullWindowSide::new(words.rail.clone()).headerless().unscrolled().show(ui, |ui, _| {
+                    let panes = [
+                        (RawPane::Edit, "adjustments", &words.pane_edit, true),
+                        (RawPane::Crop, "crop", &words.section_crop, opening),
+                        (RawPane::Presets, "bookmark", &words.section_presets, true),
+                        (RawPane::Snapshots, "history", &words.section_snapshots, true),
+                    ];
+                    for (pane, icon, word, shown) in panes {
+                        if !shown {
+                            continue;
+                        }
+                        let button =
+                            IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-pane", icon)).selected(w.pane == pane).show(ui);
+                        if clicked(&button) {
+                            actions.borrow_mut().push(Action::Pane(pane));
+                        }
+                    }
                 });
             })
             .show(ui, |ui, cx| {
@@ -1331,7 +1384,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
                 let (visible, zoom) = w.visible();
                 let key = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
-                let request = RawPreviewRequest::new(revision, w.settings.clone(), w.demosaic, visible, zoom);
+                let request = RawPreviewRequest::new(revision, without_hidden(&w.settings, &w.hidden), w.demosaic, visible, zoom);
                 let status = cx.pending(key, || source.develop(&request)).clone();
                 if let Pending::Ready(done) = &status {
                     w.last_done = Some((done.timing, done.backend.clone()));
@@ -1618,6 +1671,23 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     }
                     self.geometry(pick, Arc::from(words.crop_step.as_str()));
                 }
+                Action::Toggle(section) => {
+                    if let Some(at) = self.hidden.iter().position(|s| *s == section) {
+                        self.hidden.remove(at);
+                    } else {
+                        self.hidden.push(section);
+                    }
+                }
+                Action::Pane(pane) => {
+                    if pane == RawPane::Crop && self.target == RawTarget::OpenRaw {
+                        self.end_gesture(&ctx, CancelReason::Removed);
+                        self.tool = RawTool::Crop;
+                    } else if self.tool == RawTool::Crop {
+                        self.end_gesture(&ctx, CancelReason::Removed);
+                        self.tool = RawTool::Hand;
+                    }
+                    self.pane = pane;
+                }
                 Action::Targeted(mode) => {
                     self.end_gesture(&ctx, CancelReason::Removed);
                     self.tool = RawTool::Targeted(mode);
@@ -1692,6 +1762,14 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             let snapshots = self.snapshots.get(&self.current).map_or(&[][..], Vec::as_slice);
             map.insert("snapshots".to_owned(), snapshots.iter().map(|s| serde_json::Value::from(s.name.as_str())).collect());
             map.insert("shotInfo".to_owned(), self.shot_info.as_ref().map_or(serde_json::Value::Null, |i| serde_json::Value::from(i.as_str())));
+            let pane = match self.pane {
+                RawPane::Edit => "edit",
+                RawPane::Crop => "crop",
+                RawPane::Presets => "presets",
+                RawPane::Snapshots => "snapshots",
+            };
+            map.insert("pane".to_owned(), serde_json::Value::from(pane));
+            map.insert("hidden".to_owned(), self.hidden.iter().map(|s| serde_json::Value::from(s.name())).collect());
             map.insert("outputLine".to_owned(), self.output_line.as_ref().map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.as_str())));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
@@ -1718,6 +1796,23 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 if flag(field, &value)? {
                     self.run_auto(source, Arc::from(words.auto.as_str()));
                 }
+                Ok(())
+            }
+            "hidden" => {
+                let names = value.as_array().ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                let hidden: Option<Vec<DevelopSection>> = names.iter().map(|n| n.as_str().and_then(DevelopSection::from_name)).collect();
+                self.hidden = hidden.ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                Ok(())
+            }
+            "pane" => {
+                let pane = match value.as_str() {
+                    Some("edit") => RawPane::Edit,
+                    Some("crop") if self.target == RawTarget::OpenRaw => RawPane::Crop,
+                    Some("presets") => RawPane::Presets,
+                    Some("snapshots") => RawPane::Snapshots,
+                    _ => return Err(FieldRefusal::Rejects(&value).message(field)),
+                };
+                self.pane = pane;
                 Ok(())
             }
             "autoGrayMix" => {
