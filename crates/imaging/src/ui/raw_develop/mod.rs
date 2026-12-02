@@ -364,6 +364,8 @@ pub struct RawDevelopWorkspace {
     compare_swapped: bool,
     /// Which raws the filmstrip shows, by rating.
     rating_filter: RatingFilter,
+    /// The shot's settings (ISO, focal length, aperture, shutter speed, lens), under the histogram.
+    shot_info: Option<Label>,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -409,6 +411,7 @@ impl RawDevelopWorkspace {
             compare: RawCompare::Off,
             compare_swapped: false,
             rating_filter: RatingFilter::All,
+            shot_info: None,
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -498,6 +501,11 @@ impl RawDevelopWorkspace {
     /// Adds a tile at the end of the filmstrip: a raw that joined after the workspace opened.
     pub fn push_item(&mut self, item: RawFilmItem) {
         self.filmstrip.push(item);
+    }
+
+    /// The shot's settings shown under the histogram (the app reads them from the raw), or none.
+    pub fn set_shot_info(&mut self, info: Option<Label>) {
+        self.shot_info = info;
     }
 
     /// Sets the rating of filmstrip tile `index` (1 … 5 stars, 0 unrated, −1 rejected), as the app keeps it.
@@ -916,6 +924,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         });
                         actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
                     }
+                    if let Some(info) = &w.shot_info {
+                        Text::new(info.clone()).role(TypeRole::Caption).show(ui);
+                    }
                     if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
                         actions.borrow_mut().push(Action::Preset(pick));
                     }
@@ -1285,6 +1296,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("compareSwapped".to_owned(), serde_json::Value::Bool(self.compare_swapped));
             map.insert("ratings".to_owned(), self.filmstrip.iter().map(|item| serde_json::Value::from(item.rating)).collect());
             map.insert("ratingFilter".to_owned(), serde_json::Value::from(self.rating_filter.key()));
+            map.insert("shotInfo".to_owned(), self.shot_info.as_ref().map_or(serde_json::Value::Null, |i| serde_json::Value::from(i.as_str())));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());

@@ -598,6 +598,18 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
 
+/// The shot's settings the app gives show under the histogram.
+#[test]
+fn the_shots_settings_show_under_the_histogram() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let mut workspace = RawDevelopWorkspace::new(open(RawTarget::OpenRaw));
+    workspace.set_shot_info(Some("ISO 200, 24 mm, f/4, 1/250 s".into()));
+    host.borrow_mut().open(HostedWorkspace::new(workspace, Source::new()));
+    fixture.idle(10);
+    assert!(fixture.by_label("ISO 200, 24 mm, f/4, 1/250 s").is_some());
+}
+
 /// A number key rates the picked raws and X rejects them: the tile shows it and its name says it, and the app is told.
 /// Show leaves out the raws its filter doesn't keep, never the raw shown.
 #[test]
