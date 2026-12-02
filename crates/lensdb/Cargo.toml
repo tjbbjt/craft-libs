@@ -1,0 +1,16 @@
+[package]
+name = "craft-lensdb"
+description = "Lens correction profiles: distortion, chromatic aberration and vignetting models, a lensfun-format database read at run time (and downloaded when the person asks), never bundled"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-develop-model = { workspace = true }
+craft-geom = { workspace = true }
+craft-xml = { workspace = true }
