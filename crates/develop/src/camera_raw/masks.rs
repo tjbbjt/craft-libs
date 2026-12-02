@@ -5,7 +5,9 @@
 //!
 //! Shapes are in fractions of the whole picture's width and height, so the stand-in, a part developed at full size
 //! and the opened picture select the same place. Luminance and Color Range read the picture before the settings; the
-//! subject and the sky are the app's ([`PictureMasks`]), and select nothing when it found none.
+//! subject and the sky are the app's ([`PictureMasks`]), and select nothing when it found none. The app finds them on a
+//! small copy, so their edges are drawn again on the picture itself: a guided filter fits the selection to the
+//! picture's own edges (a skyline, branches, hair) at the buffer's resolution.
 
 use super::types::{BrushDab, LocalAdjust, LocalMask, MaskShape};
 use super::util::par_rows;
@@ -63,7 +65,11 @@ pub fn selection(mask: &LocalMask, w: usize, h: usize, job: &DevelopJob<'_>, bef
         MaskShape::Subject | MaskShape::Sky => {
             let kind = if mask.shape == MaskShape::Subject { AiMask::Subject } else { AiMask::Sky };
             let plane = job.masks.mask(kind)?;
-            (0..w * h).map(at).map(|(fx, fy)| plane.at(fx, fy)).collect()
+            let coarse: Vec<f32> = (0..w * h).map(at).map(|(fx, fy)| plane.at(fx, fy)).collect();
+            match before {
+                Some(before) => fit_edges(&coarse, before, w, h, area.width / plane.width as f64),
+                None => coarse,
+            }
         }
         MaskShape::Linear { start, end } => (0..w * h).map(|i| linear(at(i), *start, *end, area)).collect(),
         MaskShape::Radial { center, radius, angle, feather } => (0..w * h).map(|i| radial(at(i), *center, *radius, *angle, *feather, area)).collect(),
@@ -88,6 +94,18 @@ pub fn selection(mask: &LocalMask, w: usize, h: usize, job: &DevelopJob<'_>, bef
         }
     }
     Some(alpha)
+}
+
+/// The selection `coarse` (`w × h`) fitted to the edges of the picture `before`: a guided filter on the picture's light,
+/// as wide as a few of the plane's cells (`cell`, in the buffer's pixels), so the selection's edge follows the
+/// picture's within that reach and stays as it was where the picture is flat.
+fn fit_edges(coarse: &[f32], before: &[[f32; 4]], w: usize, h: usize, cell: f64) -> Vec<f32> {
+    if before.len() != w * h {
+        return coarse.to_vec();
+    }
+    let radius = (cell * 1.5).round().clamp(2.0, 48.0) as usize;
+    let light: Vec<f32> = before.iter().map(|q| luma([q[0], q[1], q[2]]).clamp(0.0, 1.0)).collect();
+    super::guided_fast(&light, coarse, w, h, radius, 1e-3).into_iter().map(|a| a.clamp(0.0, 1.0)).collect()
 }
 
 /// A linear gradient at the point `(fx, fy)`: whole at `start`, gone at `end`, measured in pixels so it isn't
@@ -166,7 +184,31 @@ fn colour(q: &[f32; 4], samples: &[[f32; 3]], reach: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::camera_raw::types::LocalAdjust;
-    use crate::camera_raw::{DevelopInputs, NoPictureMasks};
+    use crate::camera_raw::{DevelopInputs, MaskPlane, NoPictureMasks, PictureMasks};
+
+    /// An app that found the right half of the picture as the subject, on a plane 8 × 4.
+    struct RightHalf;
+
+    impl PictureMasks for RightHalf {
+        fn mask(&self, _: AiMask) -> Option<MaskPlane> {
+            MaskPlane::new((0..32).map(|i| if i % 8 < 4 { 0.0 } else { 1.0 }).collect(), 8, 4)
+        }
+    }
+
+    /// The subject found on a small plane, blurred across the picture's edge when stretched to it, comes out sharp
+    /// again at the edge: the guided filter fits it to the picture.
+    #[test]
+    fn a_found_subject_follows_the_pictures_edge() {
+        let (w, h) = (64, 32);
+        let picture: Vec<[f32; 4]> = (0..w * h).map(|i| if i % w < w / 2 { [0.1, 0.1, 0.1, 1.0] } else { [0.9, 0.9, 0.9, 1.0] }).collect();
+        let mask = LocalMask::new("Subject", MaskShape::Subject);
+        let job = DevelopJob { inputs: DevelopInputs::default(), float: false, masks: &RightHalf, area: Area::whole(w, h) };
+        let coarse = selection(&mask, w, h, &job, None).expect("found");
+        let fitted = selection(&mask, w, h, &job, Some(&picture)).expect("found");
+        let row = (h / 2) * w;
+        assert!(fitted[row + w / 2 - 2] < coarse[row + w / 2 - 2], "less selected just outside the edge");
+        assert!(fitted[row + w / 2 + 1] > coarse[row + w / 2 + 1], "more selected just inside it");
+    }
 
     /// A radial mask lifting exposure lightens inside its ellipse and leaves the corners; inverted, the other way;
     /// a brush dab erased again leaves nothing.
