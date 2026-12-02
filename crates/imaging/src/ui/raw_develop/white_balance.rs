@@ -156,6 +156,7 @@ pub(super) fn kelvin_of(as_shot: f32, temperature: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_ui::testing::trial;
 
     /// How far from grey the linear colour `c` is: its channels' spread over their mean.
     fn cast(c: [f32; 3]) -> f32 {
@@ -165,7 +166,7 @@ mod tests {
 
     /// A warm, a cool and a green-tinted patch each come out near grey under the settings picked on them, and a
     /// warm patch is cooled (Temperature down), a cool one warmed.
-    #[test]
+    #[trial]
     fn a_picked_colour_comes_out_grey() {
         for rgb in [[0.60, 0.55, 0.50], [0.50, 0.55, 0.60], [0.50, 0.56, 0.50]] {
             let (temperature, tint) = neutral(rgb).expect("a readable colour");
@@ -179,7 +180,7 @@ mod tests {
 
     /// Balancing a daylight shot for tungsten cools it, for shade warms it; the same light changes nothing, and the
     /// kelvin a shift stands for comes back.
-    #[test]
+    #[trial]
     fn presets_move_the_balance_the_right_way() {
         assert!(kelvin_shift(5500.0, 2850.0).0 < 0.0, "tungsten cools a daylight shot");
         assert!(kelvin_shift(5500.0, 7500.0).0 > 0.0, "shade warms it");
@@ -189,7 +190,7 @@ mod tests {
     }
 
     /// A clipped or black pixel says nothing about the light: no settings.
-    #[test]
+    #[trial]
     fn a_clipped_or_black_pixel_picks_nothing() {
         assert!(neutral([1.0, 0.9, 0.8]).is_none());
         assert!(neutral([0.0, 0.1, 0.2]).is_none());

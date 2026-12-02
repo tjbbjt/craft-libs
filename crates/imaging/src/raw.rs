@@ -885,11 +885,12 @@ impl RawDevelopSettings {
 
 #[cfg(test)]
 mod tests {
-    use super::{FULL_CROP, crop_corners, crop_inside, straightened, unstraightened};
+    use super::*;
+    use craft_ui::testing::trial;
 
     /// A straightened crop shrinks about its centre until it shows no corner past the picture; a level one is only
     /// held to the frame; a point turned and turned back is where it was.
-    #[test]
+    #[trial]
     fn a_straightened_crop_stays_on_the_picture() {
         let size = [600.0, 400.0];
         let level = crop_inside([-0.2, 0.1, 1.5, 0.9], 0.0, size);

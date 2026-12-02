@@ -98,10 +98,11 @@ fn shares(h: f32) -> [f32; 8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_ui::testing::trial;
 
     /// Two colours that turn nearly the same grey come apart: the lighter one's band goes up, the darker one's down;
     /// a grey picture gives no mix.
-    #[test]
+    #[trial]
     fn the_mix_spreads_colours_apart() {
         // A light red and a darker blue.
         let red = [0.95, 0.45, 0.3];

@@ -158,9 +158,10 @@ pub(super) fn moved(start: &RawDevelopSettings, mode: TargetMode, shares: &[f32;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_ui::testing::trial;
 
     /// An orange-red pulls the red and orange bands, the redder more; a grey pulls none; a drag up raises them.
-    #[test]
+    #[trial]
     fn a_colour_moves_the_bands_it_belongs_to() {
         let shares = band_shares([0.9, 0.25, 0.1]);
         assert!(shares[0] > shares[1] && shares[1] > 0.0 && shares[3] == 0.0, "{shares:?}");

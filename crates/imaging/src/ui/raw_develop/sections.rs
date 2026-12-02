@@ -119,10 +119,11 @@ pub fn without_hidden(s: &RawDevelopSettings, hidden: &[DevelopSection]) -> RawD
 #[cfg(test)]
 mod tests {
     use super::*;
+    use craft_ui::testing::trial;
 
     /// Each section's reset touches its own fields only, and a hidden section leaves the settings themselves as they
     /// are.
-    #[test]
+    #[trial]
     fn a_section_resets_its_own_fields_only() {
         let mut s = RawDevelopSettings::default();
         (s.exposure, s.sharpen_amount, s.hsl_sat[2], s.grain_amount) = (1.0, 80.0, 30.0, 20.0);

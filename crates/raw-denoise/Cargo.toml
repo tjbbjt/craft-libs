@@ -22,3 +22,5 @@ serde_json = { workspace = true }
 sha2 = "0.10"
 rayon = { workspace = true }
 thiserror = { workspace = true }
+# Timing that works in the browser too (the tile run's profile).
+web-time = "1.1"
