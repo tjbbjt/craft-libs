@@ -96,6 +96,10 @@ craft_ui::words! {
         section_black_and_white: "rawDevelop.sectionBlackAndWhite" = "Black and White";
         /// The switch that turns the picture grey.
         convert_to_grayscale: "rawDevelop.convertToGrayscale" = "Convert to Black and White";
+        /// Black and white's mix chosen from the picture.
+        auto_mix: "rawDevelop.autoMix" = "Auto Mix";
+        /// Auto Mix found no colour in the picture.
+        auto_mix_unreadable: "rawDevelop.autoMixUnreadable" = "The picture has no colour to choose a mix from";
         /// A rated raw's tile, after its name.
         rated: template "rawDevelop.rated" = "Rated {n}";
         /// A rejected raw's tile, after its name, and the filter that shows only those.

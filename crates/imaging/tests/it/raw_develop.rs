@@ -98,7 +98,9 @@ impl RawDevelopSource for Source {
     }
 
     fn auto(&self, settings: &RawDevelopSettings) -> RawDevelopSettings {
-        settings.clone()
+        let mut auto = settings.clone();
+        (auto.exposure, auto.whites, auto.blacks) = (0.5, 30.0, -20.0);
+        auto
     }
 
     fn scope(&self, _: bool, _: bool, _: Option<[f64; 2]>, show: &mut dyn FnMut(Option<ScopeFrame<'_>>)) {
@@ -836,4 +838,31 @@ fn point_color_keeps_the_colour_picked() {
     }
     assert!(pick(&mut fixture).is_err(), "no more than the most samples");
     assert_eq!(fields(&host)["pointColors"].as_array().map(Vec::len), Some(MAX_POINT_COLORS));
+}
+
+/// A Shift+double-click on Whites sets Whites as Auto would and leaves the rest; a plain double click still resets it.
+#[test]
+fn shift_double_click_sets_whites_from_the_picture() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields")
+    };
+    let whites = fixture.by_label("Whites").expect("the Whites row");
+    let at = whites.rect.center();
+    fixture.hold(Modifiers::SHIFT).click_at(at).click_at(at).hold(Modifiers::NONE).idle(4);
+    let set = fields(&host);
+    assert_eq!((set["whites"].as_f64(), set["exposure"].as_f64()), (Some(30.0), Some(0.0)), "Whites from the picture, the rest kept");
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    host.borrow_mut()
+        .get_mut::<Hosted>()
+        .expect("open")
+        .workspace_mut()
+        .set_json_field(fixture.ctx(), probe, "autoBlacks", serde_json::json!(true))
+        .expect("autoBlacks");
+    fixture.idle(4);
+    assert_eq!(fields(&host)["blacks"].as_f64(), Some(-20.0), "Blacks too, from the automation surface");
 }

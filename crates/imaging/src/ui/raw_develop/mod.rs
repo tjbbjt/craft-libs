@@ -15,6 +15,7 @@
 mod commands;
 pub(crate) mod controls;
 pub(crate) mod filmstrip;
+mod gray_mix;
 mod mixer;
 mod presets;
 mod preview;
@@ -56,7 +57,7 @@ use craft_ui::sections::{DialogRole, FooterButton};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
-pub use controls::{PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
+pub use controls::{AutoPoint, PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
 pub use filmstrip::{FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
@@ -292,6 +293,10 @@ enum Action {
     Edit(Box<EditEvent<RawDevelopSettings>>),
     /// The Auto button.
     Auto,
+    /// Whites or Blacks set from the picture (a Shift+double-click on its slider).
+    AutoPoint(AutoPoint),
+    /// Black and white's Auto mix.
+    AutoMix,
     /// The White Balance row.
     White(WhiteBalancePick),
     /// A click of the White Balance tool, at a document point.
@@ -316,6 +321,21 @@ enum Action {
     Filter(RatingFilter),
     /// An undo or redo.
     Step(Step),
+}
+
+/// What the panel asked for this pass, as the workspace's actions: its edits, then each button's request. Returns
+/// the demosaic picked, which isn't an action.
+fn panel_actions(out: RawDevelopPanelOutput, queued: &mut Vec<Action>) -> Option<Demosaic> {
+    queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
+    let asks = [
+        out.auto.then_some(Action::Auto),
+        out.white.map(Action::White),
+        out.point.map(Action::Point),
+        out.auto_point.map(Action::AutoPoint),
+        out.auto_mix.then_some(Action::AutoMix),
+    ];
+    queued.extend(asks.into_iter().flatten());
+    out.demosaic
 }
 
 /// The RAW Develop workspace, titled "RAW Develop (name)" or "RAW Develop Filter (layer)".
@@ -362,6 +382,8 @@ pub struct RawDevelopWorkspace {
     status: Option<Label>,
     /// The last White Balance click or Auto found nothing to read: the status line says so until the next one.
     white_unread: bool,
+    /// The last Auto Mix found no colour in the picture: the status line says so until the next one.
+    mix_unread: bool,
     /// The Point Color sample the sliders change.
     point_selected: Option<usize>,
     /// The settings Copy Settings kept, for Paste Settings.
@@ -419,6 +441,7 @@ impl RawDevelopWorkspace {
             diagnostic: None,
             status: None,
             white_unread: false,
+            mix_unread: false,
             point_selected: None,
             copied: None,
             presets: Vec::new(),
@@ -901,6 +924,34 @@ impl RawDevelopWorkspace {
         true
     }
 
+    /// Sets Whites or Blacks as Auto would set it for the picture, leaving every other setting: one step named after
+    /// the slider.
+    fn auto_point(&mut self, source: &dyn RawDevelopSource, point: AutoPoint, words: &RawDevelopWords) {
+        let auto = source.auto(&self.settings);
+        let mut next = self.settings.clone();
+        let name = match point {
+            AutoPoint::Whites => {
+                next.whites = auto.whites;
+                &words.whites
+            }
+            AutoPoint::Blacks => {
+                next.blacks = auto.blacks;
+                &words.blacks
+            }
+        };
+        self.apply(next, Arc::from(name.as_str()));
+    }
+
+    /// Black and white's Auto mix: the mix chosen from the picture, as a step named `name`. False when the picture
+    /// has no colour to choose it from.
+    fn auto_mix(&mut self, source: &dyn RawDevelopSource, name: Arc<str>) -> bool {
+        let Some(mix) = gray_mix::auto(source, [self.size.width, self.size.height]) else { return false };
+        let mut next = self.settings.clone();
+        next.gray_mix = mix;
+        self.apply(next, name);
+        true
+    }
+
     /// Runs Auto: the settings the source picks, as one step named `name`.
     fn run_auto(&mut self, source: &dyn RawDevelopSource, name: Arc<str>) {
         let next = source.auto(&self.settings);
@@ -1035,19 +1086,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     if let Some(demosaic) = demosaic {
                         panel = panel.demosaic(demosaic);
                     }
-                    let out = panel.show(ui);
-                    let mut queued = actions.borrow_mut();
-                    queued.extend(out.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
-                    if out.auto {
-                        queued.push(Action::Auto);
-                    }
-                    if let Some(pick) = out.white {
-                        queued.push(Action::White(pick));
-                    }
-                    if let Some(pick) = out.point {
-                        queued.push(Action::Point(pick));
-                    }
-                    if let Some(next) = out.demosaic {
+                    if let Some(next) = panel_actions(panel.show(ui), &mut actions.borrow_mut()) {
                         w.demosaic = Some(next);
                     }
                     w.floating = floating;
@@ -1121,6 +1160,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     .map(|s| s.label.clone())
                     .or_else(|| w.status.clone())
                     .or_else(|| w.white_unread.then(|| Label::from(words.white_unreadable.clone())))
+                    .or_else(|| w.mix_unread.then(|| Label::from(words.auto_mix_unreadable.clone())))
                     .or_else(|| {
                         w.last_done.as_ref().map(|(timing, backend)| {
                             let milliseconds = timing.as_millis().to_string();
@@ -1340,6 +1380,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             match action {
                 Action::Edit(event) => events.push(self.take_edit(*event, alt)),
                 Action::Auto => self.run_auto(source, Arc::from(words.auto.as_str())),
+                Action::AutoPoint(point) => self.auto_point(source, point, &words),
+                Action::AutoMix => {
+                    self.mix_unread = !self.auto_mix(source, Arc::from(words.auto_mix.as_str()));
+                }
                 Action::White(pick) => {
                     if pick == WhiteBalancePick::Picker {
                         self.end_gesture(&ctx, CancelReason::Removed);
@@ -1446,6 +1490,19 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             "auto" => {
                 if flag(field, &value)? {
                     self.run_auto(source, Arc::from(words.auto.as_str()));
+                }
+                Ok(())
+            }
+            "autoGrayMix" => {
+                if flag(field, &value)? && !self.auto_mix(source, Arc::from(words.auto_mix.as_str())) {
+                    return Err(format!("{field}: {}", words.auto_mix_unreadable.as_str()));
+                }
+                Ok(())
+            }
+            "autoWhites" | "autoBlacks" => {
+                if flag(field, &value)? {
+                    let point = if field == "autoWhites" { AutoPoint::Whites } else { AutoPoint::Blacks };
+                    self.auto_point(source, point, &words);
                 }
                 Ok(())
             }

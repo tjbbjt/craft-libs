@@ -37,6 +37,31 @@ pub struct RawDevelopPanelOutput {
     pub white: Option<WhiteBalancePick>,
     /// What the Point Color section asked for this pass.
     pub point: Option<PointPick>,
+    /// Whites or Blacks was Shift+double-clicked: set it from the picture, as Auto would, leaving the rest.
+    pub auto_point: Option<AutoPoint>,
+    /// Black and white's Auto mix was pressed.
+    pub auto_mix: bool,
+}
+
+/// The slider a Shift+double-click sets from the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AutoPoint {
+    /// Whites.
+    Whites,
+    /// Blacks.
+    Blacks,
+}
+
+impl AutoPoint {
+    /// The slider of the settings field `key`, for the two that have one.
+    fn of(key: &str) -> Option<Self> {
+        match key {
+            "whites" => Some(Self::Whites),
+            "blacks" => Some(Self::Blacks),
+            _ => None,
+        }
+    }
 }
 
 /// One of a Point Color sample's sliders.
@@ -275,6 +300,8 @@ struct Pass {
     demosaic: Option<Demosaic>,
     white: Option<WhiteBalancePick>,
     point: Option<PointPick>,
+    auto_point: Option<AutoPoint>,
+    auto_mix: bool,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -282,14 +309,18 @@ pub(super) struct Rows<'p> {
     pub(super) base: &'p RawDevelopSettings,
     pub(super) defaults: &'p RawDevelopSettings,
     pass: Pass,
+    /// The row being drawn sets itself from the picture on a Shift+double-click.
+    auto_row: bool,
 }
 
 impl<'p> Rows<'p> {
     fn new(base: &'p RawDevelopSettings, defaults: &'p RawDevelopSettings) -> Self {
-        Rows { base, defaults, pass: Pass::default() }
+        Rows { base, defaults, pass: Pass::default(), auto_row: false }
     }
 
     /// A slider with a number field over `value`; `set` writes an edit into the settings, and the edit is the pass's.
+    /// True when the row takes a Shift+double-click (`auto_row`) and was Shift+double-clicked: then the double
+    /// click's reset is not the pass's edit, and the caller decides what the gesture does.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn slider(
         &mut self,
@@ -301,20 +332,33 @@ impl<'p> Rows<'p> {
         step: f64,
         stops: Option<Vec<DataColor>>,
         set: impl Fn(&mut RawDevelopSettings, f32),
-    ) {
+    ) -> bool {
         let mut field = SliderField::new(label.clone(), Bind::given(f64::from(value)).reset(f64::from(default)), range).step(step);
         if let Some(stops) = &stops {
             field = field.track_face(TrackFace::new(ToneRamp::new(stops)));
         }
-        let events = field.show(ui).edit.events;
-        self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, v: f64| set(settings, v as f32)));
+        let shown = field.show(ui).edit;
+        let shift_double = self.auto_row
+            && shown.response.contains_pointer()
+            && ui.input(|input| input.modifiers.shift && input.pointer.button_double_clicked(egui::PointerButton::Primary));
+        if !shift_double {
+            self.pass.edit.extend(lift(shown.events, self.base, &|settings: &mut RawDevelopSettings, v: f64| set(settings, v as f32)));
+        }
+        shift_double
     }
 
     /// One slider row for each entry of `table`.
     pub(super) fn table(&mut self, ui: &mut Ui, words: &RawDevelopWords, table: &[Slider]) {
         for row in table {
             let stops = row.stops.map(|stops| stops());
-            self.slider(ui, (row.word)(words), (row.get)(self.base), (row.get)(self.defaults), row.min..=row.max, row.step, stops, row.set);
+            let auto = AutoPoint::of(row.key);
+            self.auto_row = auto.is_some();
+            let shift_double =
+                self.slider(ui, (row.word)(words), (row.get)(self.base), (row.get)(self.defaults), row.min..=row.max, row.step, stops, row.set);
+            self.auto_row = false;
+            if shift_double {
+                self.pass.auto_point = auto;
+            }
         }
     }
 
@@ -358,6 +402,9 @@ impl<'p> Rows<'p> {
         self.pass.edit.extend(lift(check.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
         if !self.base.convert_to_grayscale {
             return;
+        }
+        if clicked(&Button::new(words.auto_mix.clone()).id_salt("auto-gray-mix").show(ui)) {
+            self.pass.auto_mix = true;
         }
         let bands = [
             &words.band_reds,
@@ -542,6 +589,8 @@ impl<'a> RawDevelopPanel<'a> {
             demosaic: pass.demosaic,
             white: pass.white,
             point: pass.point,
+            auto_point: pass.auto_point,
+            auto_mix: pass.auto_mix,
         }
     }
 }
