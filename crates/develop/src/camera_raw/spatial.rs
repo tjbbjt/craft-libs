@@ -165,6 +165,9 @@ pub struct LuminanceNoise {
     pub eps: f32,
     /// The share of Y's difference from the filter that stays.
     pub keep: f32,
+    /// Contrast: the box radii of a wider Gaussian of the filtered Y, and the share of the filtered Y's difference
+    /// from it that is added back; `None` at 0.
+    pub contrast: Option<(Vec<usize>, f32)>,
 }
 
 /// Colour noise reduction: a Gaussian of both chroma planes, with some of the detail kept.
@@ -174,6 +177,9 @@ pub struct ColorNoise {
     pub radii: Vec<usize>,
     /// The share of the chroma's difference from the blur that stays.
     pub keep: f32,
+    /// Smoothness above the middle: the box radii of a wider Gaussian of the reduced chroma, and how far the chroma
+    /// moves to it; `None` at or below the middle.
+    pub smooth: Option<(Vec<usize>, f32)>,
 }
 
 /// Sharpening: Y plus `amount` times its difference from a Gaussian (after noise reduction),
@@ -197,11 +203,25 @@ impl Detail {
         let ps = inputs.pixel_scale.clamp(0.01, 1.0);
         // The controls' documented 0..=100 range: raw values drive the filter radii below.
         let [nl, nld, nc, ncd] = [p.noise_luminance, p.noise_luminance_detail, p.noise_color, p.noise_color_detail].map(|v| v.clamp(0.0, 100.0));
+        // Not a number reads as the slider at rest.
+        let contrast = if p.noise_luminance_contrast.is_nan() { 0.0 } else { p.noise_luminance_contrast.clamp(0.0, 100.0) };
+        let smoothness = if p.noise_color_smoothness.is_nan() { 50.0 } else { p.noise_color_smoothness.clamp(0.0, 100.0) };
         let luminance = (nl > 0.0).then(|| {
             let n = nl / 100.0;
-            LuminanceNoise { radius: ((1.0 + 3.0 * n) * ps).round().max(1.0) as usize, eps: (n * 0.06).powi(2) + 1e-6, keep: nld / 100.0 * 0.5 }
+            let radius = ((1.0 + 3.0 * n) * ps).round().max(1.0) as usize;
+            // The contrast comes back from a band three times the filter's radius wide.
+            let contrast = (contrast > 0.0).then(|| (gauss_radii(3.0 * radius as f32), contrast / 100.0 * 0.6));
+            LuminanceNoise { radius, eps: (n * 0.06).powi(2) + 1e-6, keep: nld / 100.0 * 0.5, contrast }
         });
-        let color = (nc > 0.0).then(|| ColorNoise { radii: gauss_radii((nc / 100.0 * 6.0 * ps).max(0.3)), keep: ncd / 100.0 * 0.3 });
+        let color = (nc > 0.0).then(|| {
+            let sigma = (nc / 100.0 * 6.0 * ps).max(0.3);
+            // Below the middle more of the chroma's own variation stays; above it a blur four times as wide evens out
+            // larger blotches.
+            let lift = ((50.0 - smoothness) / 50.0).max(0.0) * 0.5;
+            let keep = ncd / 100.0 * 0.3;
+            let smooth = (smoothness > 50.0).then(|| (gauss_radii(4.0 * sigma), (smoothness - 50.0) / 50.0 * 0.7));
+            ColorNoise { radii: gauss_radii(sigma), keep: keep + (1.0 - keep) * lift, smooth }
+        });
         let sharpen = (p.sharpen_amount > 0.0).then(|| {
             let det = super::sharpening_detail(p.sharpen_detail);
             // Masking: an edge mask from the gradient of a smoothed luminance.
@@ -289,6 +309,13 @@ mod tests {
         assert!(reach(&small.color.unwrap().radii) < reach(&big.color.unwrap().radii));
         let (bs, ss) = (big.sharpen.unwrap(), small.sharpen.unwrap());
         assert!(reach(&ss.radii) < reach(&bs.radii) && reach(&ss.mask.unwrap().0) <= reach(&bs.mask.unwrap().0));
+        // Contrast and smoothness are parts of their noise reduction, off at their rest values.
+        let both = Detail::new(&cr! { noise_luminance: 40.0, noise_color: 40.0}, &full).unwrap();
+        assert!(both.luminance.unwrap().contrast.is_none() && both.color.unwrap().smooth.is_none());
+        let extra =
+            Detail::new(&cr! { noise_luminance: 40.0, noise_color: 40.0, noise_luminance_contrast: 50.0, noise_color_smoothness: 90.0}, &full)
+                .unwrap();
+        assert!(extra.luminance.unwrap().contrast.is_some() && extra.color.unwrap().smooth.is_some());
     }
 
     #[test]

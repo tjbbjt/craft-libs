@@ -234,6 +234,10 @@ craft_ui::words! {
         noise_color: "rawDevelop.noiseColor" = "Color Noise Reduction";
         /// The noise color detail slider.
         noise_color_detail: "rawDevelop.noiseColorDetail" = "Color Detail";
+        /// Luminance noise reduction's contrast.
+        noise_luminance_contrast: "rawDevelop.noiseLuminanceContrast" = "Luminance Contrast";
+        /// Colour noise reduction's smoothness.
+        noise_color_smoothness: "rawDevelop.noiseColorSmoothness" = "Color Smoothness";
         /// The grain amount slider.
         grain_amount: "rawDevelop.grainAmount" = "Grain";
         /// The grain size slider.

@@ -943,12 +943,25 @@ fn detail(px: &mut [[f32; 4]], w: usize, h: usize, d: &Detail) {
         for i in 0..w * h {
             y[i] = smooth[i] + (y[i] - smooth[i]) * n.keep;
         }
+        if let Some((radii, amount)) = &n.contrast {
+            let wide = box_means(&smooth, w, h, radii);
+            for i in 0..w * h {
+                y[i] += (smooth[i] - wide[i]) * amount;
+            }
+        }
     }
     if let Some(c) = &d.color {
         let (bcb, bcr) = (box_means(&cb, w, h, &c.radii), box_means(&cr, w, h, &c.radii));
         for i in 0..w * h {
             cb[i] = bcb[i] + (cb[i] - bcb[i]) * c.keep;
             cr[i] = bcr[i] + (cr[i] - bcr[i]) * c.keep;
+        }
+        if let Some((radii, amount)) = &c.smooth {
+            let (wcb, wcr) = (box_means(&cb, w, h, radii), box_means(&cr, w, h, radii));
+            for i in 0..w * h {
+                cb[i] += (wcb[i] - cb[i]) * amount;
+                cr[i] += (wcr[i] - cr[i]) * amount;
+            }
         }
     }
     if let Some(s) = &d.sharpen {
@@ -1243,9 +1256,14 @@ mod tests {
         let mut nr = noisy.clone();
         develop(&mut nr, w, h, &cr! { noise_luminance: 80.0}, false);
         assert!(var(&nr) < var(&noisy) * 0.5);
+        // Luminance Contrast brings back some of what the smoothing took.
+        let mut contrast = noisy.clone();
+        develop(&mut contrast, w, h, &cr! { noise_luminance: 80.0, noise_luminance_contrast: 100.0}, false);
+        assert!(var(&contrast) > var(&nr), "{} {}", var(&contrast), var(&nr));
         // Out-of-range noise settings are held to their 0..=100 range, not turned into huge radii.
         let mut wild = noisy.clone();
-        let hostile = cr! { noise_luminance: 1.0e30, noise_color: 1.0e30, noise_luminance_detail: 1.0e30, noise_color_detail: 1.0e30};
+        let hostile = cr! { noise_luminance: 1.0e30, noise_color: 1.0e30, noise_luminance_detail: 1.0e30, noise_color_detail: 1.0e30,
+        noise_luminance_contrast: f32::NAN, noise_color_smoothness: 1.0e30};
         develop(&mut wild, w, h, &hostile, false);
         assert!(wild.iter().all(|q| q[0].is_finite()));
         let mut sh = noisy.clone();
