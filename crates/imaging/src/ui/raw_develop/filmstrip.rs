@@ -401,9 +401,9 @@ impl<'a> RawFilmstrip<'a> {
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
             ui.style_mut().always_scroll_the_only_direction = true;
             let area = if grid {
-                egui::ScrollArea::vertical().id_salt("raw-filmstrip-grid")
+                egui::ScrollArea::vertical().id_salt("raw-filmstrip-grid").vertical_scroll_bar_label(words.filmstrip_scroll.as_str())
             } else {
-                egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row")
+                egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").horizontal_scroll_bar_label(words.filmstrip_scroll.as_str())
             };
             area.auto_shrink([false, false]).show(ui, |ui| {
                 let lay = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
@@ -425,6 +425,8 @@ impl<'a> RawFilmstrip<'a> {
                         let selected = picks.contains(index);
                         let name = tile_name(item, &words);
                         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
+                        // A pick is a selection, not a toggle: assistive technology reads it as selected.
+                        ui.ctx().accesskit_node_builder(response.id, |node| node.set_selected(selected));
                         if ui.is_rect_visible(rect) {
                             let visuals = ui.style().interact_selectable(&response, selected);
                             let painter = ui.painter_at(rect);

@@ -398,7 +398,8 @@ fn a_long_filmstrip_follows_the_raw_shown_and_scrolls_with_the_wheel() {
         .filmstrip(names.iter().map(RawFilmItem::new).collect(), 0);
     host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
     fixture.idle(10);
-    let room = fixture.shown();
+    // The row's room: the filmstrip's own area, named for assistive technology.
+    let room = fixture.by_label("Raw files").expect("the filmstrip").rect;
     let tile = |fixture: &Fixture, at: usize| fixture.by_label(&names[at]).unwrap_or_else(|| panic!("tile {at}"));
     assert!(tile(&fixture, 39).rect.left() > room.right(), "the last tile starts off the row's end");
 
@@ -439,8 +440,10 @@ fn a_stand_in_shows_in_place_of_the_preview_until_the_raw_itself_does() {
 
     show(&host, &mut fixture, 1);
     assert!(fixture.by_label(label).is_none(), "showing the raw puts the stand-in away");
+    let at = slider(&fixture, "Exposure").rect;
     nudge(&mut fixture, "Exposure");
-    assert!(exposure(&host) != before, "and the settings can change again");
+    let after = exposure(&host);
+    assert!(after != before, "and the settings can change again: Exposure {after} after a click on {at:?} in {:?}", fixture.ctx().screen_rect());
 }
 
 #[trial]

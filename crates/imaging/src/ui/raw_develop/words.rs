@@ -30,6 +30,8 @@ craft_ui::words! {
         load_step: "rawDevelop.loadStep" = "Load Settings";
         /// The accessible name of the filmstrip.
         filmstrip: "rawDevelop.filmstrip" = "Raw files";
+        /// The accessible name of the filmstrip's scroll bar.
+        filmstrip_scroll: "rawDevelop.filmstripScroll" = "Scroll the raw files";
         /// The tip of the edited dot on a filmstrip tile.
         edited: "rawDevelop.edited" = "Edited";
         /// The accessible name of the clipping overlay.
