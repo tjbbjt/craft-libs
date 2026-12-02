@@ -1,0 +1,24 @@
+[package]
+name = "craft-raw-denoise"
+description = "Raw denoise before the demosaic: Bayer tiling and blending, the built-in block-matching denoiser, model metadata and bounded cache formats (no inference backend)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+rawnind-model = []
+
+[dependencies]
+craft-develop = { workspace = true }
+miniz_oxide = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+rayon = { workspace = true }
+thiserror = { workspace = true }

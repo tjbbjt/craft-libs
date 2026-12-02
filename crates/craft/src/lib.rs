@@ -215,6 +215,8 @@ pub use craft_kra as kra;
 pub use craft_latex as latex;
 #[cfg(feature = "layers")]
 pub use craft_layers as layers;
+#[cfg(feature = "lensdb")]
+pub use craft_lensdb as lensdb;
 #[cfg(feature = "lottie")]
 pub use craft_lottie as lottie;
 #[cfg(feature = "macho")]
@@ -319,6 +321,8 @@ pub use craft_quit as quit;
 pub use craft_raster_codecs as raster_codecs;
 #[cfg(feature = "raw")]
 pub use craft_raw as raw;
+#[cfg(feature = "raw-denoise")]
+pub use craft_raw_denoise as raw_denoise;
 #[cfg(feature = "review")]
 pub use craft_review as review;
 #[cfg(feature = "rtf")]

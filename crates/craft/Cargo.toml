@@ -107,6 +107,7 @@ craft-jmap = { workspace = true, optional = true }
 craft-kiwi = { workspace = true, optional = true }
 craft-kra = { workspace = true, optional = true }
 craft-latex = { workspace = true, optional = true }
+craft-lensdb = { workspace = true, optional = true }
 craft-lottie = { workspace = true, optional = true }
 craft-markdown = { workspace = true, optional = true }
 craft-material-graph = { workspace = true, optional = true }
@@ -136,6 +137,7 @@ craft-psd = { workspace = true, optional = true }
 craft-pst = { workspace = true, optional = true }
 craft-raster-codecs = { workspace = true, optional = true }
 craft-raw = { workspace = true, optional = true }
+craft-raw-denoise = { workspace = true, optional = true }
 craft-rtf = { workspace = true, optional = true }
 craft-scraft-format = { workspace = true, optional = true }
 craft-sf2 = { workspace = true, optional = true }
@@ -601,6 +603,7 @@ kiwi = ["dep:craft-kiwi"]
 kra = ["dep:craft-kra"]
 
 latex = ["dep:craft-latex"]
+lensdb = ["dep:craft-lensdb"]
 
 layers = ["dep:craft-layers"]
 
@@ -770,6 +773,7 @@ raw-arw = ["raw", "craft-raw/arw"]
 raw-cr2 = ["raw", "craft-raw/cr2"]
 raw-cr3 = ["raw", "craft-raw/cr3"]
 raw-crw = ["raw", "craft-raw/crw"]
+raw-denoise = ["dep:craft-raw-denoise"]
 raw-dng = ["raw", "craft-raw/dng"]
 raw-erf = ["raw", "craft-raw/erf"]
 raw-hasselblad = ["raw", "craft-raw/hasselblad"]
