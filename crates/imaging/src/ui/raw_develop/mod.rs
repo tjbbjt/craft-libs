@@ -513,6 +513,11 @@ pub struct RawDevelopWorkspace {
     as_shot_kelvin: Option<f32>,
     /// What the app knows of the shown raw's lens.
     lens_status: LensStatus,
+    /// The profile the app found for the shown raw's lens, and the red and blue scales it measured on the picture:
+    /// what Use Profile Corrections and Remove Chromatic Aberration apply. The settings people keep don't carry them;
+    /// the develop and Open get them.
+    lens_profile: Option<crate::raw::LensProfile>,
+    lens_ca: Option<[f32; 2]>,
     /// What an Alt-drag of a Detail slider shows in place of the picture while it lasts.
     detail_view: Option<RawView>,
     /// The mask the Masks pane shows, whether its overlay shows, the brush, and the mask tool's drag.
@@ -582,6 +587,8 @@ impl RawDevelopWorkspace {
             snapshot_draft: String::new(),
             as_shot_kelvin: None,
             lens_status: LensStatus::Unknown,
+            lens_profile: None,
+            lens_ca: None,
             detail_view: None,
             mask_selected: None,
             mask_overlay: true,
@@ -604,6 +611,25 @@ impl RawDevelopWorkspace {
     /// Tells the workspace what the app knows of the shown raw's lens, for the Optics section.
     pub fn set_lens_status(&mut self, status: LensStatus) {
         self.lens_status = status;
+    }
+
+    /// Gives the workspace the profile the app found for the shown raw's lens and the red and blue scales it
+    /// measured on the picture; the develop and Open use them while Use Profile Corrections and Remove Chromatic
+    /// Aberration are on.
+    pub fn set_lens(&mut self, profile: Option<crate::raw::LensProfile>, ca_scale: Option<[f32; 2]>) {
+        self.lens_profile = profile;
+        self.lens_ca = ca_scale;
+    }
+
+    /// `settings` with the sections whose eye is off left out and the lens the app found put in: what the picture and
+    /// Open develop.
+    fn developed(&self, settings: &RawDevelopSettings) -> RawDevelopSettings {
+        let mut shown = without_hidden(settings, &self.hidden);
+        shown.lens.profile = self.lens_profile.clone().filter(|_| shown.lens.profile_on);
+        if shown.lens.remove_ca && shown.lens.ca_scale.is_none() {
+            shown.lens.ca_scale = self.lens_ca;
+        }
+        shown
     }
 
     /// The settings as they are now.
@@ -641,6 +667,7 @@ impl RawDevelopWorkspace {
         // The app tells the new raw's own: the last raw's kelvin and lens say nothing of this one.
         self.as_shot_kelvin = None;
         self.lens_status = LensStatus::Unknown;
+        (self.lens_profile, self.lens_ca) = (None, None);
         if matches!(self.tool, RawTool::Mask | RawTool::Focus) {
             self.tool = RawTool::Hand;
         }
@@ -791,12 +818,7 @@ impl RawDevelopWorkspace {
     /// The result the button `finish` answers.
     fn result(&self, finish: RawFinish) -> RawDevelopResult {
         // What the picture showed: the sections whose eye is off are left out.
-        RawDevelopResult {
-            finish,
-            settings: without_hidden(&self.settings, &self.hidden),
-            demosaic: self.demosaic,
-            picked: self.picks.chosen().to_vec(),
-        }
+        RawDevelopResult { finish, settings: self.developed(&self.settings), demosaic: self.demosaic, picked: self.picks.chosen().to_vec() }
     }
 
     /// The part of the picture the preview shows, in document pixels, and the zoom (screen pixels per document
@@ -1337,7 +1359,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         plan.push((Footer::Cancel, FooterButton::new(common.cancel.clone(), DialogRole::Cancel)));
         let (kinds, buttons): (Vec<Footer>, Vec<FooterButton>) = plan.into_iter().unzip();
 
-        let settings_hash_key = settings_hash(&[format!("{:?}", (&self.settings, self.demosaic, &self.hidden)).as_bytes()]);
+        let settings_hash_key =
+            settings_hash(&[format!("{:?}", (&self.settings, self.demosaic, &self.hidden, &self.lens_profile, self.lens_ca)).as_bytes()]);
         let can_step = (self.history.can_undo(), self.history.can_redo());
         let actions = RefCell::new(Vec::<Action>::new());
         let output_line = self.output_line.clone();
@@ -1527,7 +1550,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     (w.pane == RawPane::Masks && w.mask_overlay).then_some(w.mask_selected).flatten().filter(|at| *at < w.settings.masks.len());
                 let preview_view = w.detail_view.or(overlay.map(RawView::Mask));
                 let key = (revision, settings_hash_key, format!("{visible:?}{preview_view:?}"), zoom.to_bits());
-                let request = RawPreviewRequest::new(revision, without_hidden(&w.settings, &w.hidden), w.demosaic, visible, zoom).view(preview_view);
+                let request = RawPreviewRequest::new(revision, w.developed(&w.settings), w.demosaic, visible, zoom).view(preview_view);
                 let status = cx.pending(key, || source.develop(&request)).clone();
                 if let Pending::Ready(done) = &status {
                     w.last_done = Some((done.timing, done.backend.clone()));
