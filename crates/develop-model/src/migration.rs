@@ -9,7 +9,7 @@ use std::{error::Error, fmt};
 use craft_geom::Point;
 use serde_json::Value;
 
-use crate::{DevelopSettings, VignetteStyle, WbMode, Wheel, controls, crs};
+use crate::{BwMix, DevelopSettings, Treatment, VignetteStyle, WbMode, Wheel, controls, crs};
 
 /// `(camera_raw_json_key, develop_model_control_id)` for 1-to-1 scalar controls.
 const SCALAR_FIELDS: &[(&str, &str)] = &[
@@ -67,6 +67,8 @@ const EXTRA_MAPPED_FIELDS: &[&str] = &[
     "vignetteStyle",
     "calibrationHue",
     "calibrationSat",
+    "convertToGrayscale",
+    "grayMix",
 ];
 
 const MIXER_BAND_CONTROLS: [&str; 8] = ["red", "orange", "yellow", "green", "aqua", "blue", "purple", "magenta"];
@@ -242,6 +244,24 @@ fn apply_hsl(settings: &mut DevelopSettings, fields: &serde_json::Map<String, Va
     Ok(())
 }
 
+/// Black and white: the treatment, and the mix of the eight bands (−100 … 100 each).
+fn apply_black_and_white(settings: &mut DevelopSettings, fields: &serde_json::Map<String, Value>) -> Result<(), MigrationError> {
+    if let Some(value) = fields.get("convertToGrayscale") {
+        let on = value.as_bool().ok_or(MigrationError::InvalidField("convertToGrayscale"))?;
+        settings.treatment = if on { Treatment::Bw } else { Treatment::Color };
+    }
+    if let Some(value) = fields.get("grayMix") {
+        let items = value.as_array().filter(|a| a.len() == 8).ok_or(MigrationError::InvalidField("grayMix"))?;
+        let mut bands = [0.0f64; 8];
+        for (band, item) in bands.iter_mut().zip(items) {
+            *band = finite_in_range(item, "grayMix", -100.0, 100.0)?;
+        }
+        let [red, orange, yellow, green, aqua, blue, purple, magenta] = bands;
+        settings.bw_mix = BwMix { red, orange, yellow, green, aqua, blue, purple, magenta };
+    }
+    Ok(())
+}
+
 fn apply_wheel(wheel: &mut Wheel, prefix: &'static str, field: &'static str, value: &Value) -> Result<(), MigrationError> {
     let obj = value.as_object().ok_or(MigrationError::InvalidField(field))?;
     for (key, val) in obj {
@@ -327,6 +347,7 @@ pub fn migrate_camera_raw(base: &DevelopSettings, fields: &Value) -> Result<Migr
     apply_grading(&mut settings, fields)?;
     apply_vignette_style(&mut settings, fields)?;
     apply_calibration(&mut settings, fields)?;
+    apply_black_and_white(&mut settings, fields)?;
     let mut unmapped_fields: Vec<_> = fields.keys().filter(|key| !is_mapped(key)).cloned().collect();
     unmapped_fields.sort_unstable();
     Ok(Migration { settings, unmapped_fields })

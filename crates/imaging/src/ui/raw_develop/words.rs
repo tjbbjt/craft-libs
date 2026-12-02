@@ -92,6 +92,10 @@ craft_ui::words! {
         compare_split: "rawDevelop.compareSplit" = "Split";
         /// The button that swaps the two sides.
         compare_swap: "rawDevelop.compareSwap" = "Swap";
+        /// The Black and White section's title.
+        section_black_and_white: "rawDevelop.sectionBlackAndWhite" = "Black and White";
+        /// The switch that turns the picture grey.
+        convert_to_grayscale: "rawDevelop.convertToGrayscale" = "Convert to Black and White";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.

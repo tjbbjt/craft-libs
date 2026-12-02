@@ -89,6 +89,9 @@ pub struct RawDevelopSettings {
     pub shadow_tint: f32,
     pub calibration_hue: [f32; 3],
     pub calibration_sat: [f32; 3],
+    /// Black and white: grey after the Color Mixer, each band's grey lighter or darker by `gray_mix` (−100 … 100).
+    pub convert_to_grayscale: bool,
+    pub gray_mix: [f32; 8],
 }
 
 impl Default for RawDevelopSettings {
@@ -145,6 +148,8 @@ impl Default for RawDevelopSettings {
             shadow_tint: 0.0,
             calibration_hue: [0.0; 3],
             calibration_sat: [0.0; 3],
+            convert_to_grayscale: false,
+            gray_mix: [0.0; 8],
         }
     }
 }
@@ -248,5 +253,6 @@ impl RawDevelopSettings {
             && self.noise_color == 0.0
             && self.grain_amount == 0.0
             && self.vignette_amount == 0.0
+            && !self.convert_to_grayscale
     }
 }

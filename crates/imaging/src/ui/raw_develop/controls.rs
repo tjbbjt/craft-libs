@@ -4,6 +4,7 @@ use std::ops::RangeInclusive;
 
 use craft_behavior::EditEvents;
 use craft_ui::buttons::Button;
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, EditResponse, Entry, NoValue, Outcome, Pattern, Props, SaveKey, Show as _, ShowContainer as _, clicked};
 use craft_ui::form::SliderField;
 use craft_ui::layout_components::Stack;
@@ -301,6 +302,30 @@ impl<'p> Rows<'p> {
         }
     }
 
+    /// The Black and White section: the switch, then the mix of the eight colours while it is on (how light each
+    /// colour turns in grey).
+    fn black_and_white(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
+        let check = Checkbox::new(Bind::given(self.base.convert_to_grayscale)).label(words.convert_to_grayscale.clone()).show(ui);
+        self.pass.edit.extend(lift(check.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
+        if !self.base.convert_to_grayscale {
+            return;
+        }
+        let bands = [
+            &words.band_reds,
+            &words.band_oranges,
+            &words.band_yellows,
+            &words.band_greens,
+            &words.band_aquas,
+            &words.band_blues,
+            &words.band_purples,
+            &words.band_magentas,
+        ];
+        for (k, band) in bands.into_iter().enumerate() {
+            let (value, default) = (self.base.gray_mix[k], self.defaults.gray_mix[k]);
+            self.slider(ui, band, value, default, -100.0..=100.0, 1.0, None, move |settings, v| settings.gray_mix[k] = v);
+        }
+    }
+
     /// The Vignetting style select.
     fn vignette_style(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         let entries = [
@@ -399,6 +424,9 @@ impl<'a> RawDevelopPanel<'a> {
                 rows.splits(ui, &words);
             });
             mixer::color_mixer(ui, &mut rows, &words);
+            section(&words.section_black_and_white, "black_and_white", false).show(ui, |ui, _| {
+                rows.black_and_white(ui, &words);
+            });
             mixer::color_grading(ui, &mut rows, &words);
             section(&words.section_detail, "detail", false).show(ui, |ui, _| {
                 if let Some(current) = demosaic {

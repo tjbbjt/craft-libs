@@ -239,7 +239,8 @@ pub fn white_black_points(px: &[[f32; 4]], w: usize, h: usize, p: &CameraRaw, in
 /// without a spatial stage and without `points`. The points themselves leave Calibration out, so a
 /// caller may cache them across Calibration changes.
 pub fn per_pixel(p: &CameraRaw, inputs: &DevelopInputs, w: usize, h: usize, float: bool, points: Option<(f32, f32)>) -> Option<PerPixel> {
-    if !calibration_neutral(p) {
+    // Calibration and black and white have no GPU stage: the CPU develops them.
+    if !calibration_neutral(p) || p.convert_to_grayscale {
         return None;
     }
     // The develop leaves frames under 2 pixels on a side alone.

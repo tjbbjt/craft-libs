@@ -448,6 +448,20 @@ pub(crate) fn hsl_neutral(p: &CameraRaw) -> bool {
     p.hsl_hue.iter().chain(&p.hsl_sat).chain(&p.hsl_lum).all(|v| *v == 0.0)
 }
 
+/// Black and white: the colour's luminance, made lighter or darker by the mix of the bands its hue is in (each
+/// −100 … 100), as much as the colour is saturated, so a grey stays the grey it was. The Color Mixer's luminance
+/// shift, applied to the grey.
+pub fn gray(c: [f32; 3], mix: &[f32; 8]) -> [f32; 3] {
+    let l = luma(c);
+    let [hh, s, _] = rgb_to_hsv(c.map(|x| x.max(0.0)));
+    if s <= 1e-4 {
+        return [l; 3];
+    }
+    let wts = band_weights(hh);
+    let shift: f32 = wts.iter().zip(mix).map(|(w, m)| w * m.clamp(-100.0, 100.0)).sum();
+    [l * 2f32.powf(shift / 100.0 * s); 3]
+}
+
 /// Color Grading at rest.
 pub(crate) fn grade_neutral(p: &CameraRaw) -> bool {
     [&p.grade_shadows, &p.grade_midtones, &p.grade_highlights, &p.grade_global].iter().all(|w| w.sat == 0.0 && w.lum == 0.0)
@@ -551,7 +565,7 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &
         whites_blacks::apply(px, w, xw, xb, enc);
     }
     // 4–7: per-pixel colour stages.
-    let need_color = p.vibrance != 0.0 || p.saturation != 0.0 || !curves_neutral(p) || !hsl_neutral(p) || !grade_neutral(p);
+    let need_color = p.vibrance != 0.0 || p.saturation != 0.0 || !curves_neutral(p) || !hsl_neutral(p) || !grade_neutral(p) || p.convert_to_grayscale;
     if need_color {
         let par = (!(p.curve_highlights == 0.0 && p.curve_lights == 0.0 && p.curve_darks == 0.0 && p.curve_shadows == 0.0))
             .then(|| parametric_lut(p, 1024));
@@ -605,6 +619,9 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &
                         let k = 2f32.powf(dl / 100.0 * 1.0 * s);
                         c = out.map(|x| x * k);
                     }
+                }
+                if p.convert_to_grayscale {
+                    c = gray(c, &p.gray_mix);
                 }
                 if grade {
                     let l = luma(c).clamp(0.0, 1.0);
@@ -1317,5 +1334,20 @@ mod tests {
         super::develop(&mut plain, w, h, &base, &scaled, false);
         super::develop(&mut textured, w, h, &cr! { base => texture: 80.0}, &scaled, false);
         assert_eq!(plain, textured);
+    }
+
+    /// Black and white turns a colour grey (a grey stays the grey it was), and a band's mix lightens the colours of
+    /// that band and leaves the others.
+    #[test]
+    fn black_and_white_mix_lightens_its_band() {
+        let none = [0.0f32; 8];
+        let (blue, red) = ([0.1, 0.2, 0.6], [0.6, 0.1, 0.1]);
+        let plain = gray(blue, &none);
+        assert!((plain[0] - plain[1]).abs() < 1e-6 && (plain[1] - plain[2]).abs() < 1e-6, "grey: {plain:?}");
+        assert_eq!(gray([0.4; 3], &none), [luma([0.4; 3]); 3], "a grey keeps its level");
+        let mut blues = none;
+        blues[5] = 80.0;
+        assert!(gray(blue, &blues)[0] > plain[0] * 1.2, "the blues' mix lightens blue");
+        assert!((gray(red, &blues)[0] - gray(red, &none)[0]).abs() < 1e-4, "and leaves red as it was");
     }
 }
