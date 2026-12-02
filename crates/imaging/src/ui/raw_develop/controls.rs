@@ -3,11 +3,13 @@
 use std::ops::RangeInclusive;
 
 use craft_behavior::EditEvents;
+use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
 use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, EditResponse, Entry, NoValue, Outcome, Pattern, Props, SaveKey, Show as _, ShowContainer as _, clicked};
+use craft_ui::display::Text;
 use craft_ui::form::SliderField;
-use craft_ui::layout_components::Stack;
+use craft_ui::layout_components::{Row, Stack};
 use craft_ui::pickers::Select;
 use craft_ui::runtime::env::{Env, Label};
 use craft_ui::sections::Section;
@@ -41,7 +43,28 @@ pub struct RawDevelopPanelOutput {
     pub auto_point: Option<AutoPoint>,
     /// Black and white's Auto mix was pressed.
     pub auto_mix: bool,
+    /// What the Crop section asked for this pass.
+    pub geometry: Option<GeometryPick>,
 }
+
+/// What the Crop section asks of the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum GeometryPick {
+    /// The Crop tool, to drag the crop on the picture.
+    CropTool,
+    /// A quarter turn counter-clockwise.
+    TurnLeft,
+    /// A quarter turn clockwise.
+    TurnRight,
+    /// The largest crop of this aspect (width, height; `None` the picture's own) in the crop there is.
+    Aspect(Option<(u32, u32)>),
+    /// No crop, no Straighten and no turns.
+    Reset,
+}
+
+/// The aspects the Crop section offers: the picture's own, then common ones.
+const ASPECTS: [Option<(u32, u32)>; 6] = [None, Some((1, 1)), Some((4, 5)), Some((2, 3)), Some((3, 4)), Some((16, 9))];
 
 /// The slider a Shift+double-click sets from the picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -304,6 +327,7 @@ struct Pass {
     point: Option<PointPick>,
     auto_point: Option<AutoPoint>,
     auto_mix: bool,
+    geometry: Option<GeometryPick>,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -461,6 +485,56 @@ impl<'p> Rows<'p> {
         }
     }
 
+    /// The Crop section: the Crop tool, the aspect a crop takes, Straighten (which keeps the crop on the picture), the
+    /// quarter turns and Reset, with a line saying how the raw opens turned.
+    fn crop(&mut self, ui: &mut Ui, words: &RawDevelopWords, size: [u32; 2]) {
+        if clicked(&Button::new(words.crop_tool.clone()).id_salt("crop-tool").show(ui)) {
+            self.pass.geometry = Some(GeometryPick::CropTool);
+        }
+        // The select applies an aspect once: it shows its prompt, not a value, so the same aspect can be picked again.
+        let entries: Vec<Entry<usize>> = ASPECTS
+            .into_iter()
+            .enumerate()
+            .map(|(k, aspect)| match aspect {
+                None => Entry::new(k + 1, words.aspect_as_shot.clone()),
+                Some((w, h)) => {
+                    Entry::new(k + 1, Label::from(words.aspect_ratio.fill(&[("w", w.to_string().as_str()), ("h", h.to_string().as_str())])))
+                }
+            })
+            .collect();
+        let events = Select::new(words.aspect.clone(), Bind::given(0usize), &entries)
+            .placeholder(words.aspect_pick.clone())
+            .id_salt("crop-aspect")
+            .show(ui)
+            .events;
+        if let Some(&picked) = events.value()
+            && let Some(&aspect) = picked.checked_sub(1).and_then(|k| ASPECTS.get(k))
+        {
+            self.pass.geometry = Some(GeometryPick::Aspect(aspect));
+        }
+        let frame = [f64::from(size[0].max(1)), f64::from(size[1].max(1))];
+        self.slider(ui, &words.straighten, self.base.straighten, 0.0, -45.0..=45.0, 0.1, None, move |settings, v| {
+            settings.straighten = v;
+            settings.crop = crate::raw::crop_inside(settings.crop, v, frame);
+        });
+        Row::new().show(ui, |ui, _| {
+            if clicked(&Button::new(words.turn_left.clone()).id_salt("turn-left").show(ui)) {
+                self.pass.geometry = Some(GeometryPick::TurnLeft);
+            }
+            if clicked(&Button::new(words.turn_right.clone()).id_salt("turn-right").show(ui)) {
+                self.pass.geometry = Some(GeometryPick::TurnRight);
+            }
+            let changed = !self.base.geometry_neutral();
+            if clicked(&Button::new(words.reset_crop.clone()).id_salt("reset-crop").enabled(changed).show(ui)) {
+                self.pass.geometry = Some(GeometryPick::Reset);
+            }
+        });
+        if self.base.quarter_turns % 4 != 0 {
+            let degrees = (u32::from(self.base.quarter_turns % 4) * 90).to_string();
+            Text::new(Label::from(words.opens_turned.fill(&[("degrees", degrees.as_str())]))).role(TypeRole::Caption).show(ui);
+        }
+    }
+
     /// The Vignetting style select.
     fn vignette_style(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         let entries = [
@@ -523,23 +597,31 @@ pub struct RawDevelopPanel<'a> {
     /// The Point Color sample the sliders change.
     #[prop]
     point_selected: Option<usize>,
+    /// The picture's size in pixels, for a raw being opened: the Crop section shows.
+    #[prop]
+    geometry: Option<[u32; 2]>,
 }
 
 impl<'a> RawDevelopPanel<'a> {
     /// The panel over `settings`.
     pub fn new(settings: Bind<'a, RawDevelopSettings>) -> Self {
-        RawDevelopPanel { settings, demosaic: None, point_selected: None }
+        RawDevelopPanel { settings, demosaic: None, point_selected: None, geometry: None }
     }
 
     /// Draws the sections. A body that runs twice in one pass (the measuring run, then the real one) builds its rows
     /// afresh each run; only the real run sees input, so the edit is the real run's.
     pub fn show(self, ui: &mut Ui) -> RawDevelopPanelOutput {
-        let Self { mut settings, demosaic, point_selected } = self;
+        let Self { mut settings, demosaic, point_selected, geometry } = self;
         let words = Env::of(ui).words::<RawDevelopWords>();
         let defaults = RawDevelopSettings::default();
         let shown = Stack::new().show(ui, |ui, root| {
             let Some(base) = settings.reborrow().read(root).and_then(|held| held.same().cloned()) else { return Pass::default() };
             let mut rows = Rows::new(&base, &defaults);
+            if let Some(size) = geometry {
+                section(&words.section_crop, "crop", false).show(ui, |ui, _| {
+                    rows.crop(ui, &words, size);
+                });
+            }
             section(&words.section_light, "light", true).show(ui, |ui, _| {
                 if clicked(&Button::new(words.auto.clone()).id_salt("auto").show(ui)) {
                     rows.pass.auto = true;
@@ -593,6 +675,7 @@ impl<'a> RawDevelopPanel<'a> {
             point: pass.point,
             auto_point: pass.auto_point,
             auto_mix: pass.auto_mix,
+            geometry: pass.geometry,
         }
     }
 }

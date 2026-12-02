@@ -13,6 +13,9 @@ pub enum RawDevelopCommands {
     /// The White Balance tool: a click sets Temperature and Tint so that the pixel is grey.
     #[command(modal = "in_dialogs", label = "White Balance Tool", default = "I")]
     WhiteBalanceTool,
+    /// The Crop tool, while a raw is being opened.
+    #[command(modal = "in_dialogs", label = "Crop Tool", default = "C")]
+    CropTool,
     /// Every raw of the filmstrip picked.
     #[command(modal = "in_dialogs", label = "Select All Raws", default = "Cmd+A")]
     SelectAll,

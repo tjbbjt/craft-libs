@@ -216,6 +216,75 @@ pub struct RawDevelopSettings {
     /// Point Color: up to [`MAX_POINT_COLORS`] colours picked on the picture, each with its own change, applied after
     /// the Color Mixer (not in black and white).
     pub point_colors: Vec<PointColorSample>,
+    /// The part of the picture a raw opens as: left, top, right and bottom as fractions of the straightened frame's
+    /// width and height (`[0, 0, 1, 1]` keeps it all). Applied when the raw opens; a filter has none.
+    pub crop: [f32; 4],
+    /// Straighten: the degrees the picture turns clockwise inside the frame before the crop, −45 … 45.
+    pub straighten: f32,
+    /// Quarter turns clockwise of the cropped picture, 0 … 3.
+    pub quarter_turns: u8,
+}
+
+/// The crop that keeps the whole frame.
+pub const FULL_CROP: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+/// The most Straighten turns the picture either way, in degrees.
+pub const MAX_STRAIGHTEN: f32 = 45.0;
+/// The least a crop keeps of the frame's width or height.
+pub const LEAST_CROP: f32 = 0.01;
+
+/// A point `at` of the picture (pixels of a `size` frame) where it lies in the straightened frame: turned `straighten`
+/// degrees clockwise about the frame's centre.
+pub fn straightened(at: [f64; 2], straighten: f32, size: [f64; 2]) -> [f64; 2] {
+    turn(at, f64::from(straighten), size)
+}
+
+/// A point of the straightened frame where it lies in the picture: [`straightened`] undone.
+pub fn unstraightened(at: [f64; 2], straighten: f32, size: [f64; 2]) -> [f64; 2] {
+    turn(at, -f64::from(straighten), size)
+}
+
+/// `at` turned `degrees` clockwise (y down) about the centre of a `size` frame.
+fn turn(at: [f64; 2], degrees: f64, [w, h]: [f64; 2]) -> [f64; 2] {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (dx, dy) = (at[0] - w / 2.0, at[1] - h / 2.0);
+    [w / 2.0 + dx * cos - dy * sin, h / 2.0 + dx * sin + dy * cos]
+}
+
+/// The corners of `crop` (top left, top right, bottom right, bottom left) in the picture's pixels, a `size` frame
+/// straightened `straighten` degrees.
+pub fn crop_corners(crop: [f32; 4], straighten: f32, size: [f64; 2]) -> [[f64; 2]; 4] {
+    let [l, t, r, b] = crop.map(f64::from);
+    let [w, h] = size;
+    [[l * w, t * h], [r * w, t * h], [r * w, b * h], [l * w, b * h]].map(|c| unstraightened(c, straighten, size))
+}
+
+/// `crop` held to the frame and to the least size, then shrunk about its centre until every corner lies on the
+/// picture once it is straightened `straighten` degrees: the crop never shows past the picture's edge.
+pub fn crop_inside(crop: [f32; 4], straighten: f32, size: [f64; 2]) -> [f32; 4] {
+    let [mut l, mut t, mut r, mut b] = crop.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    if r - l < LEAST_CROP {
+        (l, r) = (l.min(1.0 - LEAST_CROP), l.min(1.0 - LEAST_CROP) + LEAST_CROP);
+    }
+    if b - t < LEAST_CROP {
+        (t, b) = (t.min(1.0 - LEAST_CROP), t.min(1.0 - LEAST_CROP) + LEAST_CROP);
+    }
+    let held = [l, t, r, b];
+    let [w, h] = size;
+    let inside = |c: [f32; 4]| {
+        crop_corners(c, straighten, size).iter().all(|[x, y]| *x >= -1e-6 * w && *x <= w * (1.0 + 1e-6) && *y >= -1e-6 * h && *y <= h * (1.0 + 1e-6))
+    };
+    if straighten == 0.0 || !straighten.is_finite() || w <= 0.0 || h <= 0.0 || inside(held) {
+        return held;
+    }
+    let (cx, cy, hw, hh) = ((l + r) / 2.0, (t + b) / 2.0, (r - l) / 2.0, (b - t) / 2.0);
+    let scaled = |k: f32| [cx - hw * k, cy - hh * k, cx + hw * k, cy + hh * k];
+    // The largest scale that fits, by halving the interval: a straightened frame always fits some small crop.
+    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+    for _ in 0..30 {
+        let mid = (lo + hi) / 2.0;
+        if inside(scaled(mid)) { lo = mid } else { hi = mid }
+    }
+    scaled(lo)
 }
 
 impl Default for RawDevelopSettings {
@@ -277,6 +346,9 @@ impl Default for RawDevelopSettings {
             convert_to_grayscale: false,
             gray_mix: [0.0; 8],
             point_colors: Vec::new(),
+            crop: FULL_CROP,
+            straighten: 0.0,
+            quarter_turns: 0,
         }
     }
 }
@@ -337,6 +409,18 @@ impl RawDevelopSettings {
                 validate_curve(curve).map_err(|e| format!("{name}: {e}"))?;
             }
         }
+        if (self.crop, self.straighten, self.quarter_turns) != (stored.crop, stored.straighten, stored.quarter_turns) {
+            let [l, t, r, b] = self.crop;
+            if !self.crop.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)) || r - l < LEAST_CROP * 0.5 || b - t < LEAST_CROP * 0.5 {
+                return Err("crop: left, top, right and bottom from 0 to 1, right of left and below top".to_owned());
+            }
+            if !self.straighten.is_finite() || self.straighten.abs() > MAX_STRAIGHTEN {
+                return Err(format!("straighten: from -{MAX_STRAIGHTEN} to {MAX_STRAIGHTEN} degrees"));
+            }
+            if self.quarter_turns > 3 {
+                return Err("quarterTurns: 0 to 3".to_owned());
+            }
+        }
         if self.point_colors != stored.point_colors {
             if self.point_colors.len() > MAX_POINT_COLORS {
                 return Err(format!("pointColors: at most {MAX_POINT_COLORS} colours"));
@@ -393,5 +477,33 @@ impl RawDevelopSettings {
             && self.vignette_amount == 0.0
             && !self.convert_to_grayscale
             && self.point_colors.iter().all(PointColorSample::is_neutral)
+            && self.geometry_neutral()
+    }
+
+    /// The crop, Straighten and the quarter turns leave the picture as it is.
+    pub fn geometry_neutral(&self) -> bool {
+        self.crop == FULL_CROP && self.straighten == 0.0 && self.quarter_turns % 4 == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A straightened crop shrinks about its centre until it shows no corner past the picture; a level one is only
+    /// held to the frame; a point turned and turned back is where it was.
+    #[test]
+    fn a_straightened_crop_stays_on_the_picture() {
+        let size = [600.0, 400.0];
+        let level = crop_inside([-0.2, 0.1, 1.5, 0.9], 0.0, size);
+        assert_eq!(level, [0.0, 0.1, 1.0, 0.9]);
+        let turned = crop_inside(FULL_CROP, 10.0, size);
+        assert!(turned[0] > 0.0 && turned[2] < 1.0 && turned[1] > 0.0 && turned[3] < 1.0, "shrunk: {turned:?}");
+        assert!(((turned[0] + turned[2]) / 2.0 - 0.5).abs() < 1e-4, "about its centre: {turned:?}");
+        for [x, y] in crop_corners(turned, 10.0, size) {
+            assert!((-0.01..=600.01).contains(&x) && (-0.01..=400.01).contains(&y), "on the picture: {x} {y}");
+        }
+        let back = unstraightened(straightened([120.0, 80.0], 7.5, size), 7.5, size);
+        assert!((back[0] - 120.0).abs() < 1e-9 && (back[1] - 80.0).abs() < 1e-9);
     }
 }

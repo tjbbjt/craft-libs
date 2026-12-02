@@ -130,6 +130,30 @@ craft_ui::words! {
         new_snapshot: "rawDevelop.newSnapshot" = "New Snapshot";
         /// The history step of going back to a snapshot.
         snapshot_step: "rawDevelop.snapshotStep" = "Snapshot";
+        /// The Crop section's title.
+        section_crop: "rawDevelop.sectionCrop" = "Crop and Rotate";
+        /// The Crop tool: a drag on the picture draws, sizes or moves the crop.
+        crop_tool: "rawDevelop.cropTool" = "Crop Tool";
+        /// The select of the aspect a crop takes.
+        aspect: "rawDevelop.aspect" = "Aspect";
+        /// The aspect select's prompt.
+        aspect_pick: "rawDevelop.aspectPick" = "Choose an Aspect";
+        /// The picture's own aspect.
+        aspect_as_shot: "rawDevelop.aspectAsShot" = "As Shot";
+        /// An aspect, width to height.
+        aspect_ratio: template "rawDevelop.aspectRatio" = "{w} : {h}";
+        /// Straighten: degrees the picture turns inside the frame.
+        straighten: "rawDevelop.straighten" = "Straighten";
+        /// A quarter turn counter-clockwise.
+        turn_left: "rawDevelop.turnLeft" = "Rotate Left";
+        /// A quarter turn clockwise.
+        turn_right: "rawDevelop.turnRight" = "Rotate Right";
+        /// No crop, no Straighten and no turns.
+        reset_crop: "rawDevelop.resetCrop" = "Reset Crop";
+        /// How the raw opens turned (the picture here is shown unturned).
+        opens_turned: template "rawDevelop.opensTurned" = "Opens turned {degrees}° clockwise";
+        /// The history step of a crop, a turn or Straighten.
+        crop_step: "rawDevelop.cropStep" = "Crop";
         /// The Point Color section's title.
         section_point_color: "rawDevelop.sectionPointColor" = "Point Color";
         /// The Point Color picker: a click on the picture picks the colour to change.

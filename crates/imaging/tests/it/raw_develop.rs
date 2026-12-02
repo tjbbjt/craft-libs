@@ -896,3 +896,41 @@ fn the_output_line_shows_over_the_buttons() {
     assert!(fixture.by_label("sRGB, 16 bits, 400 × 200").is_some(), "the output line shows");
     assert!(fixture.by_label("Cancel").is_some(), "beside the buttons");
 }
+
+/// C picks the Crop tool: a drag on the picture draws a crop, one step; Rotate Right turns the raw a quarter, and
+/// Reset Crop takes both off. Straighten from the automation surface keeps the crop on the picture.
+#[test]
+fn the_crop_tool_draws_a_crop_and_the_section_turns_the_raw() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields")
+    };
+    let picture = fixture.by_role(Role::CANVAS).into_iter().max_by(|a, b| a.rect.height().total_cmp(&b.rect.height())).expect("the picture");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::C, Modifiers::NONE).idle(2);
+    fixture.drag_at(picture.rect.center() - Vec2::new(30.0, 20.0), Vec2::new(60.0, 40.0)).idle(4);
+    let crop: Vec<f64> = fields(&host)["crop"].as_array().expect("crop").iter().filter_map(serde_json::Value::as_f64).collect();
+    assert!(crop.len() == 4 && crop[0] > 0.0 && crop[2] < 1.0 && crop[1] > 0.0 && crop[3] < 1.0, "a crop inside the frame: {crop:?}");
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let set = |fixture: &mut Fixture, field: &str, value: serde_json::Value| {
+        host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value).expect(field);
+        fixture.idle(4);
+    };
+    set(&mut fixture, "crop", serde_json::json!([0.0, 0.0, 1.0, 1.0]));
+    set(&mut fixture, "straighten", serde_json::json!(10.0));
+    let turned: Vec<f64> = fields(&host)["crop"].as_array().expect("crop").iter().filter_map(serde_json::Value::as_f64).collect();
+    assert!(turned[0] > 0.0 && turned[2] < 1.0, "straightened, the crop shrinks onto the picture: {turned:?}");
+    let section = fixture.by_label("Crop and Rotate").expect("the Crop section");
+    fixture.click(&section).idle(4);
+    let right = fixture.by_label("Rotate Right").expect("Rotate Right");
+    fixture.click(&right).idle(4);
+    assert_eq!(fields(&host)["quarterTurns"], serde_json::json!(1));
+    let reset = fixture.by_label("Reset Crop").expect("Reset Crop");
+    fixture.click(&reset).idle(4);
+    let back = fields(&host);
+    assert_eq!((back["quarterTurns"].clone(), back["straighten"].clone()), (serde_json::json!(0), serde_json::json!(0.0)));
+}

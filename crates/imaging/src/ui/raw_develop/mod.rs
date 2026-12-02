@@ -14,6 +14,7 @@
 
 mod commands;
 pub(crate) mod controls;
+mod crop;
 pub(crate) mod filmstrip;
 mod gray_mix;
 mod mixer;
@@ -57,7 +58,7 @@ use craft_ui::sections::{DialogRole, FooterButton};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
-pub use controls::{AutoPoint, PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
+pub use controls::{AutoPoint, GeometryPick, PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
 pub use filmstrip::{ColorLabel, FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
@@ -286,6 +287,8 @@ enum RawTool {
     WhiteBalance,
     /// The Point Color picker: a click picks the colour there for Point Color to change.
     PointColor,
+    /// The Crop tool: a drag draws, sizes or moves the crop a raw opens with.
+    Crop,
 }
 
 /// What a footer button does.
@@ -319,6 +322,10 @@ enum Action {
     Point(PointPick),
     /// A click of the Point Color picker, at a document point.
     PointAt([f64; 2]),
+    /// The Crop section's tool, turns, aspect or reset.
+    Geometry(GeometryPick),
+    /// The crop a drag of the Crop tool left.
+    Crop([f32; 4]),
     /// A filmstrip pick.
     Show(usize),
     /// Copy, Paste or Sync Settings, or Select All, by its key.
@@ -339,6 +346,19 @@ enum Action {
     Step(Step),
 }
 
+/// The largest crop of `aspect` (width over height, in pixels; `None` the picture's own) centred in `crop`, held to the
+/// picture straightened `straighten` degrees, on a `size` picture.
+fn aspect_crop(crop: [f32; 4], straighten: f32, aspect: Option<(u32, u32)>, size: [f64; 2]) -> [f32; 4] {
+    let [l, t, r, b] = crop.map(f64::from);
+    let (w, h) = ((r - l) * size[0], (b - t) * size[1]);
+    let want = aspect.map_or(size[0] / size[1], |(aw, ah)| f64::from(aw.max(1)) / f64::from(ah.max(1)));
+    let (nw, nh) = if w / h > want { (h * want, h) } else { (w, w / want) };
+    let (cx, cy) = ((l + r) / 2.0, (t + b) / 2.0);
+    let (hw, hh) = (nw / size[0] / 2.0, nh / size[1] / 2.0);
+    let shaped = [cx - hw, cy - hh, cx + hw, cy + hh].map(|v| v as f32);
+    crate::raw::crop_inside(shaped, straighten, size)
+}
+
 /// What the panel asked for this pass, as the workspace's actions: its edits, then each button's request. Returns
 /// the demosaic picked, which isn't an action.
 fn panel_actions(out: RawDevelopPanelOutput, queued: &mut Vec<Action>) -> Option<Demosaic> {
@@ -349,6 +369,7 @@ fn panel_actions(out: RawDevelopPanelOutput, queued: &mut Vec<Action>) -> Option
         out.point.map(Action::Point),
         out.auto_point.map(Action::AutoPoint),
         out.auto_mix.then_some(Action::AutoMix),
+        out.geometry.map(Action::Geometry),
     ];
     queued.extend(asks.into_iter().flatten());
     out.demosaic
@@ -393,6 +414,8 @@ pub struct RawDevelopWorkspace {
     samplers: ColorSamplers,
     sampler_tool: ColorSamplerTool,
     sampler_cache: SamplerCache,
+    /// The Crop tool's drag.
+    crop_drag: crop::CropDrag,
     /// The Alt-drag of Exposure, Whites or Blacks that shows the clipping overlay while it lasts.
     diagnostic: Option<ClippingDiagnostic>,
     status: Option<Label>,
@@ -456,6 +479,7 @@ impl RawDevelopWorkspace {
             samplers: ColorSamplers::new(),
             sampler_tool: ColorSamplerTool::new(),
             sampler_cache: SamplerCache::default(),
+            crop_drag: crop::CropDrag::default(),
             diagnostic: None,
             status: None,
             white_unread: false,
@@ -661,6 +685,10 @@ impl RawDevelopWorkspace {
         let size = [self.size.width, self.size.height];
         match self.tool {
             RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor => {}
+            RawTool::Crop => {
+                let mut pass = self.crop_drag.pass(self.settings.crop, self.settings.straighten, size);
+                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+            }
             RawTool::Zoom => {
                 if let Some(zoom) = self.zoom_tool.as_mut() {
                     ToolHost::new().cancel(ctx, canvas, zoom, reason);
@@ -1000,6 +1028,27 @@ impl RawDevelopWorkspace {
         self.apply(next, Arc::from(name.as_str()));
     }
 
+    /// Does what the Crop section asked: the Crop tool, a quarter turn, a crop of an aspect, or no crop (a step named
+    /// `name`). Only a raw being opened has a crop.
+    fn geometry(&mut self, pick: GeometryPick, name: Arc<str>) {
+        if self.target != RawTarget::OpenRaw {
+            return;
+        }
+        let size = [f64::from(self.size.width.max(1)), f64::from(self.size.height.max(1))];
+        let mut next = self.settings.clone();
+        match pick {
+            GeometryPick::CropTool => {
+                self.tool = RawTool::Crop;
+                return;
+            }
+            GeometryPick::TurnLeft => next.quarter_turns = (next.quarter_turns + 3) % 4,
+            GeometryPick::TurnRight => next.quarter_turns = (next.quarter_turns + 1) % 4,
+            GeometryPick::Aspect(aspect) => next.crop = aspect_crop(next.crop, next.straighten, aspect, size),
+            GeometryPick::Reset => (next.crop, next.straighten, next.quarter_turns) = (crate::raw::FULL_CROP, 0.0, 0),
+        }
+        self.apply(next, name);
+    }
+
     /// Black and white's Auto mix: the mix chosen from the picture, as a step named `name`. False when the picture
     /// has no colour to choose it from.
     fn auto_mix(&mut self, source: &dyn RawDevelopSource, name: Arc<str>) -> bool {
@@ -1150,6 +1199,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     if let Some(at) = w.point_selected {
                         panel = panel.point_selected(at);
                     }
+                    if w.target == RawTarget::OpenRaw {
+                        panel = panel.geometry([w.size.width, w.size.height]);
+                    }
                     if let Some(demosaic) = demosaic {
                         panel = panel.demosaic(demosaic);
                     }
@@ -1182,6 +1234,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         (RawDevelopCommands::WhiteBalanceTool, FirePhase::Press) => {
                             w.end_gesture(&ctx, CancelReason::Removed);
                             w.tool = RawTool::WhiteBalance;
+                        }
+                        (RawDevelopCommands::CropTool, FirePhase::Press) if w.target == RawTarget::OpenRaw => {
+                            w.end_gesture(&ctx, CancelReason::Removed);
+                            w.tool = RawTool::Crop;
                         }
                         (RawDevelopCommands::SelectAll, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::SelectAll)),
                         (RawDevelopCommands::Rate1, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(1)),
@@ -1387,7 +1443,21 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     let mut pass = w.sampler_tool.pass(&w.samplers, size);
                                     canvas.tool(&mut pass).show(&mut picture)
                                 }
+                                RawTool::Crop => {
+                                    let mut pass = w.crop_drag.pass(w.settings.crop, w.settings.straighten, size);
+                                    canvas.tool(&mut pass).show(&mut picture)
+                                }
                             };
+                            // The crop a raw opens with, over the picture: always while the Crop tool is on, else when
+                            // there is one.
+                            let shown_crop = w.crop_drag.live().unwrap_or(w.settings.crop);
+                            let crop_tool = tool == RawTool::Crop;
+                            if w.target == RawTarget::OpenRaw && (crop_tool || shown_crop != crate::raw::FULL_CROP || w.settings.straighten != 0.0) {
+                                let on_screen = view.view();
+                                crop::paint(&picture, shown_crop, w.settings.straighten, size, crop_tool, |[x, y]| {
+                                    on_screen.to_screen(craft_behavior::kurbo::Point::new(x, y))
+                                });
+                            }
                             ui.advance_cursor_after_rect(picture_rect);
                             if let Some(clip) = picture_clip {
                                 split_line(ui, picture_rect, clip);
@@ -1409,6 +1479,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 w.canvas = canvas_id;
                 w.hover = hover;
                 w.take_sampler_events();
+                if let Some(crop) = w.crop_drag.take_done() {
+                    actions.borrow_mut().push(Action::Crop(crop));
+                }
                 if let Some(index) = picked {
                     actions.borrow_mut().push(Action::Show(index));
                 }
@@ -1474,6 +1547,17 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 Action::PointAt(at) => {
                     self.point_at(source, at, Arc::from(words.point_step.as_str()));
+                }
+                Action::Geometry(pick) => {
+                    if pick == GeometryPick::CropTool {
+                        self.end_gesture(&ctx, CancelReason::Removed);
+                    }
+                    self.geometry(pick, Arc::from(words.crop_step.as_str()));
+                }
+                Action::Crop(crop) => {
+                    let mut next = self.settings.clone();
+                    next.crop = crop;
+                    self.apply(next, Arc::from(words.crop_step.as_str()));
                 }
                 Action::Show(index) => events.push(RawDevelopEvent::Show(index)),
                 Action::Settings(which) => {
@@ -1683,6 +1767,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let mut next = self.settings.clone();
                 set_serde_field(&mut next, field, value)?;
                 next.validate_changes(&self.settings)?;
+                if field == "straighten" {
+                    let size = [f64::from(self.size.width.max(1)), f64::from(self.size.height.max(1))];
+                    next.crop = crate::raw::crop_inside(next.crop, next.straighten, size);
+                }
                 // The step is named as the panel names the row that edits the field; a field no one row edits takes
                 // the workspace's name.
                 let name: Arc<str> = Arc::from(controls::field_word(&words, field).unwrap_or(&words.name).as_str());
