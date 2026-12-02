@@ -101,8 +101,9 @@ pub(super) fn apply(px: &mut [[f32; 4]], w: usize, h: usize, c: &LensCorrection,
     run(px, w, h, Area::whole(w, h), &lens, enc, &read);
 }
 
-/// Undoes the lens on `out`, the part `area` of a picture (`w × h` of it), reading the source through `read` (whole
-/// picture coordinates in the part's pixel scale, channel): a part developed at full size reads past its own edges.
+/// Undoes the lens on `out`, the part `area` of a picture (`w × h` of it), reading the source through `read` (a point
+/// in the part's own pixels, centres at whole numbers, often past its edges; and the channel): a part developed at
+/// full size reads past its own edges.
 pub fn correct(out: &mut [[f32; 4]], w: usize, h: usize, area: Area, c: &LensCorrection, gamma: f32, read: &(dyn Fn(f32, f32, usize) -> f32 + Sync)) {
     if w == 0 || h == 0 || c.is_neutral() {
         return;
