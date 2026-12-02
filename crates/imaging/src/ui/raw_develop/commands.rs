@@ -31,6 +31,27 @@ pub enum RawDevelopCommands {
     /// The before and after pictures change sides.
     #[command(modal = "in_dialogs", label = "Swap Before and After", default = "Shift+Q")]
     SwapCompare,
+    /// The picked raws rated one star (two … five for the next ones).
+    #[command(modal = "in_dialogs", label = "Rate 1 Star", default = "1")]
+    Rate1,
+    /// Two stars.
+    #[command(modal = "in_dialogs", label = "Rate 2 Stars", default = "2")]
+    Rate2,
+    /// Three stars.
+    #[command(modal = "in_dialogs", label = "Rate 3 Stars", default = "3")]
+    Rate3,
+    /// Four stars.
+    #[command(modal = "in_dialogs", label = "Rate 4 Stars", default = "4")]
+    Rate4,
+    /// Five stars.
+    #[command(modal = "in_dialogs", label = "Rate 5 Stars", default = "5")]
+    Rate5,
+    /// The picked raws' rating taken off.
+    #[command(modal = "in_dialogs", label = "Clear Rating", default = "0")]
+    Unrate,
+    /// The picked raws marked rejected, or unmarked when they all are.
+    #[command(modal = "in_dialogs", label = "Mark Rejected", default = "X")]
+    Reject,
     /// The sampler tool.
     #[command(modal = "in_dialogs", label = "Color Sampler Tool", default = "S")]
     SamplerTool,

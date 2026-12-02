@@ -598,6 +598,44 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
 
+/// A number key rates the picked raws and X rejects them: the tile shows it and its name says it, and the app is told.
+/// Show leaves out the raws its filter doesn't keep, never the raw shown.
+#[test]
+fn ratings_mark_the_tiles_and_filter_the_filmstrip() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    focus_canvas(&mut fixture);
+    let _ = events(&host);
+    fixture.key(Key::Num3, Modifiers::NONE).idle(4);
+    assert!(events(&host).contains(&RawDevelopEvent::Rate { to: vec![0], rating: 3 }), "the app is told");
+    assert!(fixture.by_label("IMG_0001.CR3, Rated 3").is_some(), "the tile's name says it");
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    host.borrow_mut()
+        .get_mut::<Hosted>()
+        .expect("open")
+        .workspace_mut()
+        .set_json_field(fixture.ctx(), probe, "ratingFilter", serde_json::json!("4"))
+        .expect("set");
+    fixture.idle(4);
+    assert!(fixture.by_label("IMG_0002.CR3").is_none(), "an unrated raw is left out of 4 and up");
+    assert!(fixture.by_label("IMG_0001.CR3, Rated 3").is_some(), "the raw shown stays");
+    host.borrow_mut()
+        .get_mut::<Hosted>()
+        .expect("open")
+        .workspace_mut()
+        .set_json_field(fixture.ctx(), probe, "ratingFilter", serde_json::json!("unrated"))
+        .expect("set");
+    fixture.idle(4);
+    assert!(fixture.by_label("IMG_0002.CR3").is_some(), "the unrated raw shows with Unrated");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::X, Modifiers::NONE).idle(4);
+    assert!(fixture.by_label("IMG_0001.CR3, Rejected").is_some(), "X rejects the picked raw");
+    assert!(events(&host).contains(&RawDevelopEvent::Rate { to: vec![0], rating: -1 }));
+}
+
 /// Before and after side by side shows a second canvas, half as wide, beside the edited one; a split shows both over the
 /// same area; Q steps through the layouts; Swap changes which side the before picture is on.
 #[test]

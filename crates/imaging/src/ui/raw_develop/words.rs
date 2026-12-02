@@ -96,6 +96,18 @@ craft_ui::words! {
         section_black_and_white: "rawDevelop.sectionBlackAndWhite" = "Black and White";
         /// The switch that turns the picture grey.
         convert_to_grayscale: "rawDevelop.convertToGrayscale" = "Convert to Black and White";
+        /// A rated raw's tile, after its name.
+        rated: template "rawDevelop.rated" = "Rated {n}";
+        /// A rejected raw's tile, after its name, and the filter that shows only those.
+        rejected: "rawDevelop.rejected" = "Rejected";
+        /// The filmstrip's filter by rating.
+        rating_filter: "rawDevelop.ratingFilter" = "Show";
+        /// The filter that shows every raw.
+        filter_all: "rawDevelop.filterAll" = "All Raws";
+        /// The filter that shows raws rated at least `n`.
+        filter_at_least: template "rawDevelop.filterAtLeast" = "Rated {n} and Up";
+        /// The filter that shows raws without a rating.
+        filter_unrated: "rawDevelop.filterUnrated" = "Unrated";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.

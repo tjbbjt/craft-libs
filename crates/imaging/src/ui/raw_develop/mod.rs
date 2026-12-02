@@ -57,7 +57,7 @@ use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
 pub use controls::{RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
-pub use filmstrip::{FilmPicks, RawFilmItem, RawFilmstrip};
+pub use filmstrip::{FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use source::{RawDevelopSource, RawPreviewRequest};
@@ -186,6 +186,13 @@ pub enum RawDevelopEvent {
     LoadSettings,
     /// Save Settings asks the app for a file.
     SaveSettings,
+    /// Raws `to` (filmstrip tiles) were rated `rating` (−1 rejected, 0 unrated, 1 … 5 stars): the app keeps it.
+    Rate {
+        /// The filmstrip tiles rated.
+        to: Vec<usize>,
+        /// Their rating.
+        rating: i8,
+    },
     /// Sync or Paste Settings: the app gives raws `to` (filmstrip tiles, the shown one not among them) `settings`, as
     /// if each had been shown and set so.
     Sync {
@@ -295,6 +302,10 @@ enum Action {
     Preset(presets::PresetPick),
     /// The before and after layout changed, or swapped sides.
     Compare((RawCompare, bool)),
+    /// The picked raws rated (−1 rejected, 0 none, 1 … 5 stars), or rejected or not ([`REJECT_TOGGLE`]).
+    Rate(i8),
+    /// The filmstrip's filter by rating changed.
+    Filter(RatingFilter),
     /// An undo or redo.
     Step(Step),
 }
@@ -351,6 +362,8 @@ pub struct RawDevelopWorkspace {
     /// The before and after layout, and whether the before picture is on the right (the bottom half of a split).
     compare: RawCompare,
     compare_swapped: bool,
+    /// Which raws the filmstrip shows, by rating.
+    rating_filter: RatingFilter,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -395,6 +408,7 @@ impl RawDevelopWorkspace {
             preset_draft: String::new(),
             compare: RawCompare::Off,
             compare_swapped: false,
+            rating_filter: RatingFilter::All,
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -484,6 +498,13 @@ impl RawDevelopWorkspace {
     /// Adds a tile at the end of the filmstrip: a raw that joined after the workspace opened.
     pub fn push_item(&mut self, item: RawFilmItem) {
         self.filmstrip.push(item);
+    }
+
+    /// Sets the rating of filmstrip tile `index` (1 … 5 stars, 0 unrated, −1 rejected), as the app keeps it.
+    pub fn set_item_rating(&mut self, index: usize, rating: i8) {
+        if let Some(item) = self.filmstrip.get_mut(index) {
+            item.rating = rating.clamp(-1, 5);
+        }
     }
 
     /// Sets the picture of filmstrip tile `index` and whether the raw is edited.
@@ -648,6 +669,23 @@ impl RawDevelopWorkspace {
             }
         }
         true
+    }
+
+    /// Rates the picked raws `rating` (1 … 5 stars, 0 none, −1 rejected); [`REJECT_TOGGLE`] rejects them, or takes
+    /// the rejection off when every one is rejected. Reported for the app to keep. One raw alone is the one shown.
+    fn rate(&mut self, rating: i8) {
+        let to: Vec<usize> = if self.filmstrip.len() > 1 { self.picks.chosen().to_vec() } else { vec![self.current] };
+        let rating = if rating == REJECT_TOGGLE {
+            if to.iter().all(|at| self.filmstrip.get(*at).is_some_and(|item| item.rating < 0)) { 0 } else { -1 }
+        } else {
+            rating.clamp(-1, 5)
+        };
+        for at in &to {
+            if let Some(item) = self.filmstrip.get_mut(*at) {
+                item.rating = rating;
+            }
+        }
+        self.queued.push(RawDevelopEvent::Rate { to, rating });
     }
 
     /// Copy, Paste or Sync Settings, or Select All (`which`; other buttons do nothing here). Paste is one step on the
@@ -925,6 +963,13 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             w.tool = RawTool::WhiteBalance;
                         }
                         (RawDevelopCommands::SelectAll, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::SelectAll)),
+                        (RawDevelopCommands::Rate1, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(1)),
+                        (RawDevelopCommands::Rate2, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(2)),
+                        (RawDevelopCommands::Rate3, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(3)),
+                        (RawDevelopCommands::Rate4, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(4)),
+                        (RawDevelopCommands::Rate5, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(5)),
+                        (RawDevelopCommands::Unrate, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(0)),
+                        (RawDevelopCommands::Reject, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(REJECT_TOGGLE)),
                         (RawDevelopCommands::Compare, FirePhase::Press) => {
                             actions.borrow_mut().push(Action::Compare((w.compare.next(), w.compare_swapped)));
                         }
@@ -1009,11 +1054,15 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     let (above, below) = whole.split_top_bottom_at_y(whole.bottom() - strip_height);
                     if show_strip {
                         let has_copied = w.copied.is_some();
+                        let filter = w.rating_filter;
                         ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                             ui.horizontal_top(|ui| {
                                 // Copying, pasting and syncing settings across the picked raws, beside the raws (in the
                                 // footer they made the settings side as wide as the buttons).
                                 ui.vertical(|ui| {
+                                    if let Some(next) = rating_filter_select(ui, &words, filter) {
+                                        actions.borrow_mut().push(Action::Filter(next));
+                                    }
                                     for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
                                         Row::new().show(ui, |ui, _| {
                                             for one in which {
@@ -1024,7 +1073,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                         });
                                     }
                                 });
-                                let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).horizontal(true).picks(&mut picks).show(ui);
+                                let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current))
+                                    .horizontal(true)
+                                    .picks(&mut picks)
+                                    .filter(filter)
+                                    .show(ui);
                             });
                         });
                         if current != w.current {
@@ -1188,6 +1241,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     self.compare = compare;
                     self.compare_swapped = swapped;
                 }
+                Action::Rate(rating) => {
+                    self.rate(rating);
+                }
+                Action::Filter(filter) => self.rating_filter = filter,
                 Action::Step(_) => {}
             }
         }
@@ -1226,6 +1283,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("presets".to_owned(), self.presets.iter().map(|p| serde_json::Value::from(p.name.as_str())).collect());
             map.insert("compare".to_owned(), serde_json::Value::from(self.compare.key()));
             map.insert("compareSwapped".to_owned(), serde_json::Value::Bool(self.compare_swapped));
+            map.insert("ratings".to_owned(), self.filmstrip.iter().map(|item| serde_json::Value::from(item.rating)).collect());
+            map.insert("ratingFilter".to_owned(), serde_json::Value::from(self.rating_filter.key()));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
@@ -1262,6 +1321,15 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             }
             "compareSwapped" => {
                 self.compare_swapped = flag(field, &value)?;
+                Ok(())
+            }
+            "rating" => {
+                let rating = value.as_i64().filter(|r| (-1..=5).contains(r)).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                self.rate(i8::try_from(rating).unwrap_or(0));
+                Ok(())
+            }
+            "ratingFilter" => {
+                self.rating_filter = value.as_str().and_then(RatingFilter::from_key).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
                 Ok(())
             }
             "undo" | "redo" => {
@@ -1477,4 +1545,20 @@ fn compare_row(ui: &mut Ui, words: &RawDevelopWords, (compare, swapped): (RawCom
         }
     });
     next
+}
+
+/// The rating that rejects the picked raws, or takes the rejection off when they all are rejected.
+const REJECT_TOGGLE: i8 = i8::MIN;
+
+/// The filmstrip's Show select: every raw, those rated at least 1 … 5, the unrated or the rejected ones. The filter
+/// picked, if it changed.
+fn rating_filter_select(ui: &mut Ui, words: &RawDevelopWords, filter: RatingFilter) -> Option<RatingFilter> {
+    let mut entries = vec![Entry::new(RatingFilter::All, words.filter_all.clone())];
+    for n in 1..=5u8 {
+        entries.push(Entry::new(RatingFilter::AtLeast(n), Label::from(words.filter_at_least.fill(&[("n", n.to_string().as_str())]))));
+    }
+    entries.push(Entry::new(RatingFilter::Unrated, words.filter_unrated.clone()));
+    entries.push(Entry::new(RatingFilter::Rejected, words.rejected.clone()));
+    let events = Select::new(words.rating_filter.clone(), Bind::given(filter), &entries).id_salt("rating-filter").show(ui).events;
+    events.value().copied().filter(|picked| *picked != filter)
 }

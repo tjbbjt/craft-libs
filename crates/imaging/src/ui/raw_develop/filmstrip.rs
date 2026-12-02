@@ -24,12 +24,67 @@ pub struct RawFilmItem {
     pub edited: bool,
     /// The tile's picture.
     pub picture: Option<SizedTexture>,
+    /// The raw's rating: 1 to 5 stars, 0 unrated, −1 rejected.
+    pub rating: i8,
 }
 
 impl RawFilmItem {
-    /// A tile for the raw `name`, unedited and without a picture yet.
+    /// A tile for the raw `name`, unedited, unrated and without a picture yet.
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), edited: false, picture: None }
+        Self { name: name.into(), edited: false, picture: None, rating: 0 }
+    }
+
+    /// The tile with the raw's `rating` (1 to 5 stars, 0 unrated, −1 rejected; others are clamped).
+    pub fn rating(mut self, rating: i8) -> Self {
+        self.rating = rating.clamp(-1, 5);
+        self
+    }
+}
+
+/// Which raws the filmstrip row shows, by rating. The raw shown is always in the row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RatingFilter {
+    /// Every raw.
+    #[default]
+    All,
+    /// Raws rated this many stars or more.
+    AtLeast(u8),
+    /// Raws without a rating.
+    Unrated,
+    /// Raws marked rejected.
+    Rejected,
+}
+
+impl RatingFilter {
+    /// Whether a raw rated `rating` is shown.
+    pub fn keeps(self, rating: i8) -> bool {
+        match self {
+            Self::All => true,
+            Self::AtLeast(n) => rating >= 1 && rating >= i8::try_from(n).unwrap_or(i8::MAX),
+            Self::Unrated => rating == 0,
+            Self::Rejected => rating < 0,
+        }
+    }
+
+    /// The automation's name of the filter: "all", "1" … "5" (that many stars or more), "unrated", "rejected".
+    pub fn key(self) -> String {
+        match self {
+            Self::All => "all".to_owned(),
+            Self::AtLeast(n) => n.to_string(),
+            Self::Unrated => "unrated".to_owned(),
+            Self::Rejected => "rejected".to_owned(),
+        }
+    }
+
+    /// The filter named `key` ([`Self::key`]).
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "all" => Some(Self::All),
+            "unrated" => Some(Self::Unrated),
+            "rejected" => Some(Self::Rejected),
+            n => n.parse::<u8>().ok().filter(|n| (1..=5).contains(n)).map(Self::AtLeast),
+        }
     }
 }
 
@@ -161,12 +216,13 @@ pub struct RawFilmstrip<'a> {
     current: Bind<'a, usize>,
     horizontal: bool,
     picks: Option<&'a mut FilmPicks>,
+    filter: RatingFilter,
 }
 
 impl<'a> RawFilmstrip<'a> {
     /// The filmstrip over `items` with `current` picked.
     pub fn new(items: &'a [RawFilmItem], current: Bind<'a, usize>) -> Self {
-        Self { items, current, horizontal: false, picks: None }
+        Self { items, current, horizontal: false, picks: None, filter: RatingFilter::All }
     }
 
     /// One row of tiles, as tall as the space given, instead of a column.
@@ -179,6 +235,12 @@ impl<'a> RawFilmstrip<'a> {
     /// one raw.
     pub fn picks(mut self, picks: &'a mut FilmPicks) -> Self {
         self.picks = Some(picks);
+        self
+    }
+
+    /// Only the raws whose rating `filter` keeps, in the row (the raw shown stays).
+    pub fn filter(mut self, filter: RatingFilter) -> Self {
+        self.filter = filter;
         self
     }
 
@@ -234,7 +296,7 @@ impl<'a> RawFilmstrip<'a> {
     /// dot on it, the picked ones filled and the current one framed. Each tile is a selectable control named by its
     /// raw, selected while picked.
     fn show_row(self, ui: &mut Ui) -> Response {
-        let Self { items, mut current, picks, .. } = self;
+        let Self { items, mut current, picks, filter, .. } = self;
         let mut own = FilmPicks::default();
         let picks = picks.unwrap_or(&mut own);
         let words = Env::of(ui).words::<RawDevelopWords>();
@@ -263,7 +325,7 @@ impl<'a> RawFilmstrip<'a> {
             ui.style_mut().always_scroll_the_only_direction = true;
             egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    for (index, item) in items.iter().enumerate() {
+                    for (index, item) in items.iter().enumerate().filter(|(index, item)| filter.keeps(item.rating) || *index == at) {
                         let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);
                         let size = egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad);
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -272,7 +334,7 @@ impl<'a> RawFilmstrip<'a> {
                             ui.scroll_to_rect(rect, Some(egui::Align::Center));
                         }
                         let selected = picks.contains(index);
-                        let name = if item.edited { format!("{}, {}", item.name, words.edited.as_str()) } else { item.name.clone() };
+                        let name = tile_name(item, &words);
                         response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &name));
                         if ui.is_rect_visible(rect) {
                             let visuals = ui.style().interact_selectable(&response, selected);
@@ -300,6 +362,7 @@ impl<'a> RawFilmstrip<'a> {
                                     ui.visuals().selection.stroke.color,
                                 );
                             }
+                            paint_rating(&painter, thumb, item.rating, name_height, (visuals.text_color(), ui.visuals().extreme_bg_color));
                         }
                         if response.clicked() {
                             let modifiers = ui.input(|input| input.modifiers);
@@ -314,5 +377,39 @@ impl<'a> RawFilmstrip<'a> {
             }
         });
         shown.output
+    }
+}
+
+/// A tile's accessible name: the raw's name, then its rating or rejection and whether it is edited.
+fn tile_name(item: &RawFilmItem, words: &RawDevelopWords) -> String {
+    let mut name = item.name.clone();
+    match item.rating {
+        r if r < 0 => name = format!("{name}, {}", words.rejected.as_str()),
+        r if r > 0 => name = format!("{name}, {}", words.rated.fill(&[("n", r.to_string().as_str())])),
+        _ => {}
+    }
+    if item.edited {
+        name = format!("{name}, {}", words.edited.as_str());
+    }
+    name
+}
+
+/// A tile's rating on its picture's bottom edge: a dot per star, or a cross over the corner of a rejected raw, in the
+/// text colour outlined in the darkest background colour so it reads on any picture. Shape and count carry it, not
+/// colour.
+fn paint_rating(painter: &egui::Painter, thumb: Rect, rating: i8, line: f32, (color, outline): (egui::Color32, egui::Color32)) {
+    let dot = line / 5.0;
+    if rating < 0 {
+        let size = line * 0.8;
+        let corner = pos2(thumb.left() + dot * 2.0, thumb.bottom() - dot * 2.0 - size);
+        for stroke in [egui::Stroke::new(dot.max(1.5) + 2.0, outline), egui::Stroke::new(dot.max(1.5), color)] {
+            painter.line_segment([corner, corner + egui::vec2(size, size)], stroke);
+            painter.line_segment([corner + egui::vec2(0.0, size), corner + egui::vec2(size, 0.0)], stroke);
+        }
+        return;
+    }
+    for k in 0..rating.max(0) {
+        let x = thumb.left() + dot * (2.0 + 3.0 * f32::from(k));
+        painter.circle(pos2(x, thumb.bottom() - dot * 2.0), dot, color, egui::Stroke::new(1.0, outline));
     }
 }
