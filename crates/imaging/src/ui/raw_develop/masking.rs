@@ -11,7 +11,7 @@ use craft_behavior::{CancelReason, Cursor, CursorIcon};
 use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
 use craft_ui::canvas::{CanvasTool, ToolAction, ToolContext, ToolPath, ToolPointer};
-use craft_ui::contract::{Bind, Entry, Show as _, ShowContainer as _, clicked};
+use craft_ui::contract::{Bind, Entry, Props, Show as _, ShowContainer as _, clicked};
 use craft_ui::display::Text;
 use craft_ui::form::SliderField;
 use craft_ui::layout_components::Row;

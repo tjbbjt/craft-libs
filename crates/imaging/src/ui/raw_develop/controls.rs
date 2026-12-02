@@ -562,7 +562,7 @@ impl<'p> Rows<'p> {
                 self.pass.auto = true;
             }
             let gray = ToggleButton::new(words.black_and_white_short.clone(), Bind::given(self.base.convert_to_grayscale))
-                .description(words.convert_to_grayscale.clone())
+                .description(words.convert_to_grayscale.as_str())
                 .id_salt("black-and-white")
                 .show(ui);
             self.pass.edit.extend(lift(gray.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
