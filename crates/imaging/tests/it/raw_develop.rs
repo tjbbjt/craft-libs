@@ -598,6 +598,33 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
 
+/// A snapshot keeps the settings shown under a name; going back to it is one step, and it belongs to its raw.
+#[test]
+fn snapshots_go_back_to_their_settings() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let set = |fixture: &mut Fixture, field: &str, value: serde_json::Value| {
+        host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value).expect(field);
+        fixture.idle(4);
+    };
+    set(&mut fixture, "newSnapshot", serde_json::json!("Start"));
+    set(&mut fixture, "exposure", serde_json::json!(1.0));
+    assert_eq!(exposure(&host), 1.0);
+    let section = fixture.by_label("Snapshots").expect("the Snapshots section");
+    fixture.click(&section).idle(4);
+    let back = fixture.by_label("Start").expect("the snapshot's button");
+    fixture.click(&back).idle(4);
+    assert_eq!(exposure(&host), 0.0, "back to the snapshot's settings");
+    fixture.key(Key::Z, Modifiers::COMMAND).idle(4);
+    assert_eq!(exposure(&host), 1.0, "in one step");
+    let fields = host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields");
+    assert_eq!(fields["snapshots"], serde_json::json!(["Start"]));
+}
+
 /// The shot's settings the app gives show under the histogram.
 #[test]
 fn the_shots_settings_show_under_the_histogram() {

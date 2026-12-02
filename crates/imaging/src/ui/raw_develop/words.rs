@@ -108,6 +108,14 @@ craft_ui::words! {
         filter_at_least: template "rawDevelop.filterAtLeast" = "Rated {n} and Up";
         /// The filter that shows raws without a rating.
         filter_unrated: "rawDevelop.filterUnrated" = "Unrated";
+        /// The Snapshots section's title.
+        section_snapshots: "rawDevelop.sectionSnapshots" = "Snapshots";
+        /// The name field of a new snapshot.
+        snapshot_name: "rawDevelop.snapshotName" = "Snapshot Name";
+        /// The button that keeps the settings shown as a snapshot.
+        new_snapshot: "rawDevelop.newSnapshot" = "New Snapshot";
+        /// The history step of going back to a snapshot.
+        snapshot_step: "rawDevelop.snapshotStep" = "Snapshot";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.

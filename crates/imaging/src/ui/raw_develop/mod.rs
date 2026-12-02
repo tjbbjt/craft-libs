@@ -300,6 +300,8 @@ enum Action {
     Settings(Footer),
     /// A preset applied, saved or deleted.
     Preset(presets::PresetPick),
+    /// A snapshot gone back to, made or deleted.
+    Snapshot(presets::PresetPick),
     /// The before and after layout changed, or swapped sides.
     Compare((RawCompare, bool)),
     /// The picked raws rated (−1 rejected, 0 none, 1 … 5 stars), or rejected or not ([`REJECT_TOGGLE`]).
@@ -366,6 +368,10 @@ pub struct RawDevelopWorkspace {
     rating_filter: RatingFilter,
     /// The shot's settings (ISO, focal length, aperture, shutter speed, lens), under the histogram.
     shot_info: Option<Label>,
+    /// Snapshots: named settings of each filmstrip raw to go back to, while the workspace is open, and the name
+    /// being typed for a new one.
+    snapshots: std::collections::HashMap<usize, Vec<RawPreset>>,
+    snapshot_draft: String,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -412,6 +418,8 @@ impl RawDevelopWorkspace {
             compare_swapped: false,
             rating_filter: RatingFilter::All,
             shot_info: None,
+            snapshots: std::collections::HashMap::new(),
+            snapshot_draft: String::new(),
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -696,6 +704,33 @@ impl RawDevelopWorkspace {
         self.queued.push(RawDevelopEvent::Rate { to, rating });
     }
 
+    /// A snapshot of the raw shown gone back to (as a step named `name`), made of the settings shown under its name in
+    /// place of one of that name, or deleted. Snapshots last while the workspace is open. False for one that isn't.
+    fn snapshot_action(&mut self, pick: presets::PresetPick, name: Arc<str>) -> bool {
+        let list = self.snapshots.entry(self.current).or_default();
+        match pick {
+            presets::PresetPick::Apply(index) => {
+                let Some(snapshot) = list.get(index).cloned() else { return false };
+                self.apply(snapshot.settings, name);
+            }
+            presets::PresetPick::Save(named) => {
+                let snapshot = RawPreset::new(named.clone(), self.settings.clone());
+                match list.iter_mut().find(|s| s.name.to_lowercase() == named.to_lowercase()) {
+                    Some(kept) => *kept = snapshot,
+                    None => list.push(snapshot),
+                }
+                self.snapshot_draft.clear();
+            }
+            presets::PresetPick::Delete(index) => {
+                if index >= list.len() {
+                    return false;
+                }
+                list.remove(index);
+            }
+        }
+        true
+    }
+
     /// Copy, Paste or Sync Settings, or Select All (`which`; other buttons do nothing here). Paste is one step on the
     /// shown raw named `paste`, and goes to the other picked raws too. False when there was nothing to do: no
     /// settings copied to paste, or no other raw picked to sync.
@@ -760,6 +795,23 @@ impl RawDevelopWorkspace {
             _ => return Err(FieldRefusal::Rejects(value).message(field)),
         };
         self.preset_action(pick, name);
+        Ok(())
+    }
+
+    /// The automation's `applySnapshot`, `newSnapshot` and `deleteSnapshot`, each with a snapshot's name of the raw
+    /// shown, as the Snapshots section's buttons: refused for a name that isn't there, or an empty one to make.
+    fn snapshot_field(&mut self, field: &str, value: &serde_json::Value, name: Arc<str>) -> Result<(), String> {
+        let Some(named) = value.as_str().map(str::trim).filter(|n| !n.is_empty()) else {
+            return Err(FieldRefusal::Rejects(value).message(field));
+        };
+        let index = self.snapshots.get(&self.current).and_then(|list| list.iter().position(|s| s.name.to_lowercase() == named.to_lowercase()));
+        let pick = match (field, index) {
+            ("newSnapshot", _) => presets::PresetPick::Save(named.to_owned()),
+            ("applySnapshot", Some(index)) => presets::PresetPick::Apply(index),
+            ("deleteSnapshot", Some(index)) => presets::PresetPick::Delete(index),
+            _ => return Err(FieldRefusal::Rejects(value).message(field)),
+        };
+        self.snapshot_action(pick, name);
         Ok(())
     }
 
@@ -929,6 +981,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     }
                     if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
                         actions.borrow_mut().push(Action::Preset(pick));
+                    }
+                    let snapshots = w.snapshots.get(&w.current).map_or(&[][..], Vec::as_slice);
+                    if let Some(pick) = presets::named_list(ui, &words, &presets::NamedList::snapshots(&words), snapshots, &mut w.snapshot_draft) {
+                        actions.borrow_mut().push(Action::Snapshot(pick));
                     }
                     let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
                     if let Some(demosaic) = demosaic {
@@ -1248,6 +1304,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::Preset(pick) => {
                     self.preset_action(pick, Arc::from(words.apply_preset.as_str()));
                 }
+                Action::Snapshot(pick) => {
+                    self.snapshot_action(pick, Arc::from(words.snapshot_step.as_str()));
+                }
                 Action::Compare((compare, swapped)) => {
                     self.compare = compare;
                     self.compare_swapped = swapped;
@@ -1296,6 +1355,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("compareSwapped".to_owned(), serde_json::Value::Bool(self.compare_swapped));
             map.insert("ratings".to_owned(), self.filmstrip.iter().map(|item| serde_json::Value::from(item.rating)).collect());
             map.insert("ratingFilter".to_owned(), serde_json::Value::from(self.rating_filter.key()));
+            let snapshots = self.snapshots.get(&self.current).map_or(&[][..], Vec::as_slice);
+            map.insert("snapshots".to_owned(), snapshots.iter().map(|s| serde_json::Value::from(s.name.as_str())).collect());
             map.insert("shotInfo".to_owned(), self.shot_info.as_ref().map_or(serde_json::Value::Null, |i| serde_json::Value::from(i.as_str())));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
@@ -1327,6 +1388,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             "whiteBalance" => self.white_field(source, field, &value, Arc::from(words.white_balance.as_str()), words.white_unreadable.as_str()),
             "copySettings" | "pasteSettings" | "syncSettings" => self.settings_field(field, &value, Arc::from(words.paste_settings.as_str())),
             "applyPreset" | "savePreset" | "deletePreset" => self.preset_field(field, &value, Arc::from(words.apply_preset.as_str())),
+            "applySnapshot" | "newSnapshot" | "deleteSnapshot" => self.snapshot_field(field, &value, Arc::from(words.snapshot_step.as_str())),
             "compare" => {
                 self.compare = value.as_str().and_then(RawCompare::from_key).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
                 Ok(())

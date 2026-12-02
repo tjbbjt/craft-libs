@@ -10,6 +10,8 @@ use craft_ui::layout_components::Row;
 use craft_ui::text::TextField;
 use egui::Ui;
 
+use craft_ui::runtime::env::Label;
+
 use super::controls::section;
 use super::words::RawDevelopWords;
 use crate::raw::RawDevelopSettings;
@@ -42,20 +44,49 @@ pub(super) enum PresetPick {
     Delete(usize),
 }
 
+/// The words and the remembered name of a list of named settings: the Presets section or the Snapshots one.
+pub(super) struct NamedList<'a> {
+    /// The section's title.
+    pub(super) title: &'a Label,
+    /// The section's name for its remembered open state, and the salt of its controls' ids.
+    pub(super) key: &'static str,
+    /// The name field's label.
+    pub(super) name: &'a Label,
+    /// The button that keeps the settings shown.
+    pub(super) save: &'a Label,
+}
+
+impl<'a> NamedList<'a> {
+    /// The Presets section's words.
+    pub(super) fn presets(words: &'a RawDevelopWords) -> Self {
+        Self { title: &words.section_presets, key: "presets", name: &words.preset_name, save: &words.save_preset }
+    }
+
+    /// The Snapshots section's words.
+    pub(super) fn snapshots(words: &'a RawDevelopWords) -> Self {
+        Self { title: &words.section_snapshots, key: "snapshots", name: &words.snapshot_name, save: &words.new_snapshot }
+    }
+}
+
 /// The Presets section: a button per preset that applies it with a small one that deletes it, then a name field and
 /// Save Preset, which keeps the settings shown under that name (Enter in the field does too).
 pub(super) fn presets(ui: &mut Ui, words: &RawDevelopWords, list: &[RawPreset], draft: &mut String) -> Option<PresetPick> {
+    named_list(ui, words, &NamedList::presets(words), list, draft)
+}
+
+/// A section of named settings, as [`presets`] describes, with the words of `kind`.
+pub(super) fn named_list(ui: &mut Ui, words: &RawDevelopWords, kind: &NamedList<'_>, list: &[RawPreset], draft: &mut String) -> Option<PresetPick> {
     let mut pick = None;
-    section(&words.section_presets, "presets", false).show(ui, |ui, _| {
+    section(kind.title, kind.key, false).show(ui, |ui, _| {
         for (index, preset) in list.iter().enumerate() {
             Row::new().show(ui, |ui, _| {
-                if clicked(&Button::new(preset.name.clone()).id_salt(("preset", index)).show(ui)) {
+                if clicked(&Button::new(preset.name.clone()).id_salt((kind.key, index)).show(ui)) {
                     pick = Some(PresetPick::Apply(index));
                 }
                 let delete = Button::new(words.delete_preset.clone())
                     .size(ControlSize::Sm)
                     .description(words.delete_preset_of.fill(&[("name", preset.name.as_str())]))
-                    .id_salt(("preset-delete", index))
+                    .id_salt((kind.key, "delete", index))
                     .show(ui);
                 if clicked(&delete) {
                     pick = Some(PresetPick::Delete(index));
@@ -64,11 +95,11 @@ pub(super) fn presets(ui: &mut Ui, words: &RawDevelopWords, list: &[RawPreset], 
         }
         Row::new().show(ui, |ui, _| {
             let mut submitted = false;
-            Field::new(words.preset_name.clone()).show(ui, |ui, _| {
-                submitted = TextField::new(words.preset_name.clone(), Bind::bound(&mut *draft)).id_salt("preset-name").show(ui).submitted;
+            Field::new(kind.name.clone()).show(ui, |ui, _| {
+                submitted = TextField::new(kind.name.clone(), Bind::bound(&mut *draft)).id_salt((kind.key, "name")).show(ui).submitted;
             });
             let name = draft.trim().to_string();
-            let save = Button::new(words.save_preset.clone()).id_salt("save-preset").enabled(!name.is_empty()).show(ui);
+            let save = Button::new(kind.save.clone()).id_salt((kind.key, "save")).enabled(!name.is_empty()).show(ui);
             if (clicked(&save) || submitted) && !name.is_empty() {
                 pick = Some(PresetPick::Save(name));
             }
