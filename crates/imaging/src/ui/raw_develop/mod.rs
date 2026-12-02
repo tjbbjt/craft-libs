@@ -1620,22 +1620,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     if let Some(next) = rating_filter_select(ui, &words, filter) {
                                         actions.borrow_mut().push(Action::Filter(next));
                                     }
-                                    let picked_many = picks.chosen().len() > 1;
-                                    Row::new().show(ui, |ui, _| {
-                                        let grid_word = if w.grid { &words.filmstrip_view } else { &words.grid_view };
-                                        if clicked(&Button::new(grid_word.clone()).id_salt("raw-grid").show(ui)) {
-                                            actions.borrow_mut().push(Action::Grid(!w.grid));
-                                        }
-                                    });
-                                    Row::new().show(ui, |ui, _| {
-                                        for (kind, word) in [(MergeKind::Hdr, &words.merge_hdr), (MergeKind::Panorama, &words.merge_panorama)] {
-                                            let button =
-                                                Button::new(word.clone()).id_salt(("raw-merge", format!("{kind:?}"))).enabled(picked_many).show(ui);
-                                            if clicked(&button) {
-                                                actions.borrow_mut().push(Action::Merge(kind));
-                                            }
-                                        }
-                                    });
                                     for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
                                         Row::new().show(ui, |ui, _| {
                                             for one in which {
@@ -1666,6 +1650,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             bar.show(ui);
                             if let Some(next) = compare_row(ui, &words, compare) {
                                 actions.borrow_mut().push(Action::Compare(next));
+                            }
+                            // Grid and the merges with the other views over the picture: the filmstrip's column has room for
+                            // its filter and four buttons, no more.
+                            if show_strip && let Some(action) = set_row(ui, &words, w.grid, picks.chosen().len() > 1) {
+                                actions.borrow_mut().push(action);
                             }
                             if let Some(stand_in) = &stand_in {
                                 show_stand_in(ui, stand_in);
@@ -2519,6 +2508,25 @@ fn compare_row(ui: &mut Ui, words: &RawDevelopWords, (compare, swapped): (RawCom
         }
     });
     next
+}
+
+/// The row over the picture for a set of raws: Grid (or back to the filmstrip) and the merges of the picked raws,
+/// which need two or more picked. What was asked, if anything.
+fn set_row(ui: &mut Ui, words: &RawDevelopWords, grid: bool, picked_many: bool) -> Option<Action> {
+    let mut asked = None;
+    Row::new().show(ui, |ui, _| {
+        let grid_word = if grid { &words.filmstrip_view } else { &words.grid_view };
+        if clicked(&Button::new(grid_word.clone()).id_salt("raw-grid").show(ui)) {
+            asked = Some(Action::Grid(!grid));
+        }
+        for (kind, word) in [(MergeKind::Hdr, &words.merge_hdr), (MergeKind::Panorama, &words.merge_panorama)] {
+            let button = Button::new(word.clone()).id_salt(("raw-merge", format!("{kind:?}"))).enabled(picked_many).show(ui);
+            if clicked(&button) {
+                asked = Some(Action::Merge(kind));
+            }
+        }
+    });
+    asked
 }
 
 /// The rating that rejects the picked raws, or takes the rejection off when they all are rejected.
