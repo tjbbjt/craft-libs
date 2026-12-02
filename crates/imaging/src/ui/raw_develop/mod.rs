@@ -58,7 +58,7 @@ use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
 pub use controls::{AutoPoint, PointPick, RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
-pub use filmstrip::{FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
+pub use filmstrip::{ColorLabel, FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use source::{RawDevelopSource, RawPreviewRequest};
@@ -194,6 +194,20 @@ pub enum RawDevelopEvent {
         /// Their rating.
         rating: i8,
     },
+    /// The snapshots of raw `at` (a filmstrip tile) changed: one was made, replaced or deleted. The app keeps them.
+    Snapshots {
+        /// The filmstrip tile.
+        at: usize,
+        /// Its snapshots now.
+        snapshots: Vec<RawPreset>,
+    },
+    /// Raws `to` (filmstrip tiles) were given the colour `label`, or none: the app keeps it.
+    Label {
+        /// The filmstrip tiles labelled.
+        to: Vec<usize>,
+        /// Their label.
+        label: Option<ColorLabel>,
+    },
     /// Sync or Paste Settings: the app gives raws `to` (filmstrip tiles, the shown one not among them) `settings`, as
     /// if each had been shown and set so.
     Sync {
@@ -319,6 +333,8 @@ enum Action {
     Rate(i8),
     /// The filmstrip's filter by rating changed.
     Filter(RatingFilter),
+    /// The picked raws labelled, or the label taken off when they all have it.
+    Label(ColorLabel),
     /// An undo or redo.
     Step(Step),
 }
@@ -398,7 +414,9 @@ pub struct RawDevelopWorkspace {
     rating_filter: RatingFilter,
     /// The shot's settings (ISO, focal length, aperture, shutter speed, lens), under the histogram.
     shot_info: Option<Label>,
-    /// Snapshots: named settings of each filmstrip raw to go back to, while the workspace is open, and the name
+    /// What the raws open as, over the footer's buttons.
+    output_line: Option<Label>,
+    /// Snapshots: named settings of each filmstrip raw to go back to, as the app gives and keeps them, and the name
     /// being typed for a new one.
     snapshots: std::collections::HashMap<usize, Vec<RawPreset>>,
     snapshot_draft: String,
@@ -450,6 +468,7 @@ impl RawDevelopWorkspace {
             compare_swapped: false,
             rating_filter: RatingFilter::All,
             shot_info: None,
+            output_line: None,
             snapshots: std::collections::HashMap::new(),
             snapshot_draft: String::new(),
             last_done: None,
@@ -547,6 +566,12 @@ impl RawDevelopWorkspace {
     /// The shot's settings shown under the histogram (the app reads them from the raw), or none.
     pub fn set_shot_info(&mut self, info: Option<Label>) {
         self.shot_info = info;
+    }
+
+    /// Sets the line over the footer's buttons that says what the raws open as (colour space, depth, size), given by
+    /// the app; `None` shows none.
+    pub fn set_output_line(&mut self, line: Option<Label>) {
+        self.output_line = line;
     }
 
     /// Sets the rating of filmstrip tile `index` (1 … 5 stars, 0 unrated, −1 rejected), as the app keeps it.
@@ -737,14 +762,37 @@ impl RawDevelopWorkspace {
         self.queued.push(RawDevelopEvent::Rate { to, rating });
     }
 
+    /// Gives the picked raws the colour `label` (none takes it off); with `toggle`, a label every picked raw already
+    /// has is taken off instead, as its key does. Reported for the app to keep. One raw alone is the one shown.
+    fn label(&mut self, label: Option<ColorLabel>, toggle: bool) {
+        let to: Vec<usize> = if self.filmstrip.len() > 1 { self.picks.chosen().to_vec() } else { vec![self.current] };
+        let all_have = to.iter().all(|at| self.filmstrip.get(*at).is_some_and(|item| item.color_label == label));
+        let label = if toggle && all_have { None } else { label };
+        for at in &to {
+            if let Some(item) = self.filmstrip.get_mut(*at) {
+                item.color_label = label;
+            }
+        }
+        self.queued.push(RawDevelopEvent::Label { to, label });
+    }
+
+    /// Sets the colour label of filmstrip tile `index`, as the app keeps it.
+    pub fn set_item_color_label(&mut self, index: usize, label: Option<ColorLabel>) {
+        if let Some(item) = self.filmstrip.get_mut(index) {
+            item.color_label = label;
+        }
+    }
+
     /// A snapshot of the raw shown gone back to (as a step named `name`), made of the settings shown under its name in
-    /// place of one of that name, or deleted. Snapshots last while the workspace is open. False for one that isn't.
+    /// place of one of that name, or deleted; a change of the list is reported for the app to keep with the raw. False
+    /// for one that isn't.
     fn snapshot_action(&mut self, pick: presets::PresetPick, name: Arc<str>) -> bool {
         let list = self.snapshots.entry(self.current).or_default();
         match pick {
             presets::PresetPick::Apply(index) => {
                 let Some(snapshot) = list.get(index).cloned() else { return false };
                 self.apply(snapshot.settings, name);
+                return true;
             }
             presets::PresetPick::Save(named) => {
                 let snapshot = RawPreset::new(named.clone(), self.settings.clone());
@@ -761,7 +809,17 @@ impl RawDevelopWorkspace {
                 list.remove(index);
             }
         }
+        self.queued.push(RawDevelopEvent::Snapshots { at: self.current, snapshots: list.clone() });
         true
+    }
+
+    /// Sets the snapshots of filmstrip tile `index`, as the app keeps them (with the raw's settings).
+    pub fn set_item_snapshots(&mut self, index: usize, snapshots: Vec<RawPreset>) {
+        if snapshots.is_empty() {
+            self.snapshots.remove(&index);
+        } else {
+            self.snapshots.insert(index, snapshots);
+        }
     }
 
     /// Copy, Paste or Sync Settings, or Select All (`which`; other buttons do nothing here). Paste is one step on the
@@ -1026,14 +1084,23 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let settings_hash_key = settings_hash(&[format!("{:?}", (&self.settings, self.demosaic)).as_bytes()]);
         let can_step = (self.history.can_undo(), self.history.can_redo());
         let actions = RefCell::new(Vec::<Action>::new());
+        let output_line = self.output_line.clone();
         let ws = RefCell::new(&mut *self);
 
-        let shown = FullWindowDialog::new(title)
+        let dialog = FullWindowDialog::new(title)
             .own_window(WindowSpec::dialog())
             .remember(SaveKey::new("craft_imaging.raw_develop.window"))
             .opened(open)
             .command_scope(RawDevelopCommands::SCOPE)
-            .buttons(buttons)
+            .buttons(buttons);
+        // What the raws open as, over the buttons, when the app says.
+        let dialog = match output_line {
+            Some(line) => dialog.footer(move |ui, _| {
+                Text::new(line.clone()).role(TypeRole::Caption).show(ui);
+            }),
+            None => dialog,
+        };
+        let shown = dialog
             .sides(|ui, _| {
                 let mut guard = ws.borrow_mut();
                 let w = &mut **guard;
@@ -1124,6 +1191,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         (RawDevelopCommands::Rate5, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(5)),
                         (RawDevelopCommands::Unrate, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(0)),
                         (RawDevelopCommands::Reject, FirePhase::Press) => actions.borrow_mut().push(Action::Rate(REJECT_TOGGLE)),
+                        (RawDevelopCommands::LabelRed, FirePhase::Press) => actions.borrow_mut().push(Action::Label(ColorLabel::Red)),
+                        (RawDevelopCommands::LabelYellow, FirePhase::Press) => actions.borrow_mut().push(Action::Label(ColorLabel::Yellow)),
+                        (RawDevelopCommands::LabelGreen, FirePhase::Press) => actions.borrow_mut().push(Action::Label(ColorLabel::Green)),
+                        (RawDevelopCommands::LabelBlue, FirePhase::Press) => actions.borrow_mut().push(Action::Label(ColorLabel::Blue)),
                         (RawDevelopCommands::Compare, FirePhase::Press) => {
                             actions.borrow_mut().push(Action::Compare((w.compare.next(), w.compare_swapped)));
                         }
@@ -1422,6 +1493,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     self.rate(rating);
                 }
                 Action::Filter(filter) => self.rating_filter = filter,
+                Action::Label(label) => self.label(Some(label), true),
                 Action::Step(_) => {}
             }
         }
@@ -1463,9 +1535,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("pointSelected".to_owned(), self.point_selected.map_or(serde_json::Value::Null, serde_json::Value::from));
             map.insert("ratings".to_owned(), self.filmstrip.iter().map(|item| serde_json::Value::from(item.rating)).collect());
             map.insert("ratingFilter".to_owned(), serde_json::Value::from(self.rating_filter.key()));
+            let labels = self.filmstrip.iter().map(|item| item.color_label.map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.name())));
+            map.insert("colorLabels".to_owned(), labels.collect());
             let snapshots = self.snapshots.get(&self.current).map_or(&[][..], Vec::as_slice);
             map.insert("snapshots".to_owned(), snapshots.iter().map(|s| serde_json::Value::from(s.name.as_str())).collect());
             map.insert("shotInfo".to_owned(), self.shot_info.as_ref().map_or(serde_json::Value::Null, |i| serde_json::Value::from(i.as_str())));
+            map.insert("outputLine".to_owned(), self.output_line.as_ref().map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.as_str())));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
@@ -1544,6 +1619,16 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             "rating" => {
                 let rating = value.as_i64().filter(|r| (-1..=5).contains(r)).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
                 self.rate(i8::try_from(rating).unwrap_or(0));
+                Ok(())
+            }
+            "colorLabel" => {
+                let label = match value.as_str() {
+                    Some(name) if name.eq_ignore_ascii_case("none") => None,
+                    Some(name) => Some(ColorLabel::from_name(name).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?),
+                    None if value.is_null() => None,
+                    None => return Err(FieldRefusal::Rejects(&value).message(field)),
+                };
+                self.label(label, false);
                 Ok(())
             }
             "ratingFilter" => {

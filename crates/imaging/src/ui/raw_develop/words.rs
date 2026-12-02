@@ -104,6 +104,16 @@ craft_ui::words! {
         rated: template "rawDevelop.rated" = "Rated {n}";
         /// A rejected raw's tile, after its name, and the filter that shows only those.
         rejected: "rawDevelop.rejected" = "Rejected";
+        /// A raw labelled red, after its tile's name.
+        label_red: "rawDevelop.labelRed" = "Red Label";
+        /// A raw labelled yellow.
+        label_yellow: "rawDevelop.labelYellow" = "Yellow Label";
+        /// A raw labelled green.
+        label_green: "rawDevelop.labelGreen" = "Green Label";
+        /// A raw labelled blue.
+        label_blue: "rawDevelop.labelBlue" = "Blue Label";
+        /// A raw labelled purple.
+        label_purple: "rawDevelop.labelPurple" = "Purple Label";
         /// The filmstrip's filter by rating.
         rating_filter: "rawDevelop.ratingFilter" = "Show";
         /// The filter that shows every raw.

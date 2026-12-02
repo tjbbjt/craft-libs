@@ -12,8 +12,8 @@ use craft_host::target::ShellInfo;
 use craft_imaging::raw::{Demosaic, MAX_POINT_COLORS, RawDevelopSettings};
 use craft_imaging::scopes::ClippingMask;
 use craft_imaging::ui::raw_develop::{
-    RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreset, RawPreviewRequest, RawStandIn,
-    RawTarget,
+    ColorLabel, RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreset, RawPreviewRequest,
+    RawStandIn, RawTarget,
 };
 use craft_imaging::ui::scopes::{ScopeFrame, ScopeReadout};
 use craft_imaging::ui::wide_angle::PreviewDone;
@@ -865,4 +865,34 @@ fn shift_double_click_sets_whites_from_the_picture() {
         .expect("autoBlacks");
     fixture.idle(4);
     assert_eq!(fields(&host)["blacks"].as_f64(), Some(-20.0), "Blacks too, from the automation surface");
+}
+
+/// 6 labels the picked raws red: the tile's name says it and the app is told; 6 again takes it off.
+#[test]
+fn a_colour_label_marks_the_tile_and_comes_off_again() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    focus_canvas(&mut fixture);
+    let _ = events(&host);
+    fixture.key(Key::Num6, Modifiers::NONE).idle(4);
+    assert!(events(&host).contains(&RawDevelopEvent::Label { to: vec![0], label: Some(ColorLabel::Red) }), "the app is told");
+    assert!(fixture.by_label("IMG_0001.CR3, Red Label").is_some(), "the tile's name says it");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::Num6, Modifiers::NONE).idle(4);
+    assert!(events(&host).contains(&RawDevelopEvent::Label { to: vec![0], label: None }), "6 again takes it off");
+}
+
+/// The line the app gives in the footer, saying what the raws open as, shows there.
+#[test]
+fn the_output_line_shows_over_the_buttons() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let mut workspace = RawDevelopWorkspace::new(open(RawTarget::OpenRaw));
+    workspace.set_output_line(Some("sRGB, 16 bits, 400 × 200".into()));
+    host.borrow_mut().open(HostedWorkspace::new(workspace, Source::new()));
+    fixture.idle(10);
+    assert!(fixture.by_label("sRGB, 16 bits, 400 × 200").is_some(), "the output line shows");
+    assert!(fixture.by_label("Cancel").is_some(), "beside the buttons");
 }

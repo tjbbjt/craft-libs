@@ -26,12 +26,79 @@ pub struct RawFilmItem {
     pub picture: Option<SizedTexture>,
     /// The raw's rating: 1 to 5 stars, 0 unrated, −1 rejected.
     pub rating: i8,
+    /// The raw's colour label, if it has one.
+    pub color_label: Option<ColorLabel>,
+}
+
+/// A colour label: a mark the user gives raws to sort them by, beside their rating.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ColorLabel {
+    /// Red.
+    Red,
+    /// Yellow.
+    Yellow,
+    /// Green.
+    Green,
+    /// Blue.
+    Blue,
+    /// Purple.
+    Purple,
+}
+
+impl ColorLabel {
+    /// Every label, in the order the keys 6 to 9 and the automation list them.
+    pub const ALL: [Self; 5] = [Self::Red, Self::Yellow, Self::Green, Self::Blue, Self::Purple];
+
+    /// The label's name, as the automation surface and a sidecar's `xmp:Label` write it: "Red" … "Purple".
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Red => "Red",
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Blue => "Blue",
+            Self::Purple => "Purple",
+        }
+    }
+
+    /// The label named `name` ([`Self::name`], ignoring case).
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|label| label.name().eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// The colour the tile's mark is painted in.
+    fn color(self) -> egui::Color32 {
+        match self {
+            Self::Red => egui::Color32::from_rgb(0xe0, 0x40, 0x40),
+            Self::Yellow => egui::Color32::from_rgb(0xf0, 0xc8, 0x30),
+            Self::Green => egui::Color32::from_rgb(0x40, 0xb0, 0x50),
+            Self::Blue => egui::Color32::from_rgb(0x40, 0x80, 0xe8),
+            Self::Purple => egui::Color32::from_rgb(0xa0, 0x58, 0xd8),
+        }
+    }
+
+    /// The label's word, after a tile's name.
+    fn word(self, words: &RawDevelopWords) -> &craft_ui::runtime::env::Label {
+        match self {
+            Self::Red => &words.label_red,
+            Self::Yellow => &words.label_yellow,
+            Self::Green => &words.label_green,
+            Self::Blue => &words.label_blue,
+            Self::Purple => &words.label_purple,
+        }
+    }
 }
 
 impl RawFilmItem {
     /// A tile for the raw `name`, unedited, unrated and without a picture yet.
     pub fn new(name: impl Into<String>) -> Self {
-        Self { name: name.into(), edited: false, picture: None, rating: 0 }
+        Self { name: name.into(), edited: false, picture: None, rating: 0, color_label: None }
+    }
+
+    /// The tile with the raw's colour `label`.
+    pub fn color_label(mut self, label: Option<ColorLabel>) -> Self {
+        self.color_label = label;
+        self
     }
 
     /// The tile with the raw's `rating` (1 to 5 stars, 0 unrated, −1 rejected; others are clamped).
@@ -363,6 +430,9 @@ impl<'a> RawFilmstrip<'a> {
                                 );
                             }
                             paint_rating(&painter, thumb, item.rating, name_height, (visuals.text_color(), ui.visuals().extreme_bg_color));
+                            if let Some(label) = item.color_label {
+                                paint_label(&painter, thumb, label, name_height, ui.visuals().extreme_bg_color);
+                            }
                         }
                         if response.clicked() {
                             let modifiers = ui.input(|input| input.modifiers);
@@ -388,10 +458,20 @@ fn tile_name(item: &RawFilmItem, words: &RawDevelopWords) -> String {
         r if r > 0 => name = format!("{name}, {}", words.rated.fill(&[("n", r.to_string().as_str())])),
         _ => {}
     }
+    if let Some(label) = item.color_label {
+        name = format!("{name}, {}", label.word(words).as_str());
+    }
     if item.edited {
         name = format!("{name}, {}", words.edited.as_str());
     }
     name
+}
+
+/// A tile's colour label: a band across its picture's top edge in the label's colour, outlined so it reads on any
+/// picture. The tile's name says the label too, so colour isn't the only signal.
+fn paint_label(painter: &egui::Painter, thumb: Rect, label: ColorLabel, line: f32, outline: egui::Color32) {
+    let band = Rect::from_min_size(thumb.min, egui::vec2(thumb.width(), (line / 3.0).max(3.0)));
+    painter.rect(band, 0.0, label.color(), egui::Stroke::new(1.0, outline), egui::StrokeKind::Inside);
 }
 
 /// A tile's rating on its picture's bottom edge: a dot per star, or a cross over the corner of a rejected raw, in the

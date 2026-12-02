@@ -52,6 +52,18 @@ pub enum RawDevelopCommands {
     /// The picked raws marked rejected, or unmarked when they all are.
     #[command(modal = "in_dialogs", label = "Mark Rejected", default = "X")]
     Reject,
+    /// The picked raws labelled red, or the label taken off when they all are.
+    #[command(modal = "in_dialogs", label = "Red Label", default = "6")]
+    LabelRed,
+    /// Yellow.
+    #[command(modal = "in_dialogs", label = "Yellow Label", default = "7")]
+    LabelYellow,
+    /// Green.
+    #[command(modal = "in_dialogs", label = "Green Label", default = "8")]
+    LabelGreen,
+    /// Blue.
+    #[command(modal = "in_dialogs", label = "Blue Label", default = "9")]
+    LabelBlue,
     /// The sampler tool.
     #[command(modal = "in_dialogs", label = "Color Sampler Tool", default = "S")]
     SamplerTool,
