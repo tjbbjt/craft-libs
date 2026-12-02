@@ -392,7 +392,7 @@ impl<'a> RawFilmstrip<'a> {
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
             // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
             // the first pass), so a long set's shown tile is never left off the row's end.
-            let seen = ui.id().with("raw-filmstrip-shown");
+            let seen = ui.scope_id().with("raw-filmstrip-shown");
             let follow = ui.data_mut(|d| {
                 let last = d.get_temp::<usize>(seen);
                 d.insert_temp(seen, at);

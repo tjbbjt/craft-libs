@@ -601,7 +601,7 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
 }
 
 /// A snapshot keeps the settings shown under a name; going back to it is one step, and it belongs to its raw.
-#[test]
+#[trial]
 fn snapshots_go_back_to_their_settings() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -628,7 +628,7 @@ fn snapshots_go_back_to_their_settings() {
 }
 
 /// The shot's settings the app gives show under the histogram.
-#[test]
+#[trial]
 fn the_shots_settings_show_under_the_histogram() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -641,7 +641,7 @@ fn the_shots_settings_show_under_the_histogram() {
 
 /// A number key rates the picked raws and X rejects them: the tile shows it and its name says it, and the app is told.
 /// Show leaves out the raws its filter doesn't keep, never the raw shown.
-#[test]
+#[trial]
 fn ratings_mark_the_tiles_and_filter_the_filmstrip() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -679,7 +679,7 @@ fn ratings_mark_the_tiles_and_filter_the_filmstrip() {
 
 /// Before and after side by side shows a second canvas, half as wide, beside the edited one; a split shows both over the
 /// same area; Q steps through the layouts; Swap changes which side the before picture is on.
-#[test]
+#[trial]
 fn before_and_after_side_by_side_and_split() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -715,7 +715,7 @@ fn before_and_after_side_by_side_and_split() {
 
 /// A preset's button applies its settings as one step; Save Preset keeps the settings shown under a name and reports
 /// it for the app to keep; a preset's Delete forgets it and reports that too.
-#[test]
+#[trial]
 fn presets_apply_save_and_delete() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -761,7 +761,7 @@ fn presets_apply_save_and_delete() {
 
 /// The buttons that copy, paste and sync settings across several raws sit beside the filmstrip: the footer, and with
 /// it the settings side, is as wide with a set of raws as with one.
-#[test]
+#[trial]
 fn a_set_of_raws_leaves_the_footer_as_wide_as_one_raw() {
     let open_left = |names: &[&str]| {
         let host = Rc::new(RefCell::new(DialogHost::new()));
@@ -783,7 +783,7 @@ fn a_set_of_raws_leaves_the_footer_as_wide_as_one_raw() {
 }
 
 /// Select All picks every raw, and Sync Settings gives the other picked raws the shown raw's settings.
-#[test]
+#[trial]
 fn select_all_and_sync_give_the_other_raws_the_shown_ones_settings() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -809,7 +809,7 @@ fn select_all_and_sync_give_the_other_raws_the_shown_ones_settings() {
 
 /// The Point Color picker keeps the colour clicked as a new sample, selected for the sliders, in one step; no more
 /// than the most samples are kept.
-#[test]
+#[trial]
 fn point_color_keeps_the_colour_picked() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -841,7 +841,7 @@ fn point_color_keeps_the_colour_picked() {
 }
 
 /// A Shift+double-click on Whites sets Whites as Auto would and leaves the rest; a plain double click still resets it.
-#[test]
+#[trial]
 fn shift_double_click_sets_whites_from_the_picture() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -868,7 +868,7 @@ fn shift_double_click_sets_whites_from_the_picture() {
 }
 
 /// 6 labels the picked raws red: the tile's name says it and the app is told; 6 again takes it off.
-#[test]
+#[trial]
 fn a_colour_label_marks_the_tile_and_comes_off_again() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -885,7 +885,7 @@ fn a_colour_label_marks_the_tile_and_comes_off_again() {
 }
 
 /// The line the app gives in the footer, saying what the raws open as, shows there.
-#[test]
+#[trial]
 fn the_output_line_shows_over_the_buttons() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -899,7 +899,7 @@ fn the_output_line_shows_over_the_buttons() {
 
 /// C picks the Crop tool: a drag on the picture draws a crop, one step; Rotate Right turns the raw a quarter, and
 /// Reset Crop takes both off. Straighten from the automation surface keeps the crop on the picture.
-#[test]
+#[trial]
 fn the_crop_tool_draws_a_crop_and_the_section_turns_the_raw() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -937,7 +937,7 @@ fn the_crop_tool_draws_a_crop_and_the_section_turns_the_raw() {
 
 /// A section's Reset puts its settings back in one step; its eye leaves them out of the picture and Open, which the
 /// settings keep.
-#[test]
+#[trial]
 fn a_sections_reset_and_eye_act_on_its_settings_only() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -969,7 +969,7 @@ fn a_sections_reset_and_eye_act_on_its_settings_only() {
 
 /// A new mask is picked and shown in the Masks pane; a colour picked on the picture joins a colour range; Delete takes
 /// the mask away again, in one step each.
-#[test]
+#[trial]
 fn masks_are_made_picked_and_deleted() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -1000,7 +1000,7 @@ fn masks_are_made_picked_and_deleted() {
 
 /// With the shot's colour temperature known, a preset balances for its light (Tungsten cools a daylight shot) and the
 /// row says what the picture is balanced for; without it a preset is refused.
-#[test]
+#[trial]
 fn a_white_balance_preset_balances_for_its_light() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -1023,7 +1023,7 @@ fn a_white_balance_preset_balances_for_its_light() {
 }
 
 /// Merge to HDR asks the app for the picked raws, and waits for two of them.
-#[test]
+#[trial]
 fn merge_asks_for_the_picked_raws() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
@@ -1033,7 +1033,7 @@ fn merge_asks_for_the_picked_raws() {
     fixture.idle(10);
     let probe = Source::new();
     let probe: &dyn RawDevelopSource = &*probe;
-    let mut set = |field: &str, value: serde_json::Value| {
+    let set = |field: &str, value: serde_json::Value| {
         host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value)
     };
     assert!(set("merge", serde_json::json!("hdr")).is_err(), "one raw picked");

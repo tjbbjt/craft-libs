@@ -14,12 +14,6 @@ const CLIPPED: f32 = 0.98;
 /// The grid Auto reads the picture on, a side.
 const AUTO_GRID: u32 = 24;
 
-/// The develop's white balance gains for `temperature` and `tint` (−100..100).
-pub(super) fn gains(temperature: f32, tint: f32) -> [f32; 3] {
-    let (t, n) = (temperature / 100.0, tint / 100.0);
-    [1.0 + 0.35 * t, 1.0 - 0.25 * n, 1.0 - 0.35 * t]
-}
-
 /// Display-encoded to linear light (the picture's encoding, near enough).
 fn linear(v: f32) -> f32 {
     v.max(0.0).powf(2.2)
@@ -157,6 +151,12 @@ pub(super) fn kelvin_of(as_shot: f32, temperature: f32) -> f32 {
 pub(crate) mod tests {
     use super::*;
     use craft_ui::testing::trial;
+
+    /// The develop's white balance gains for `temperature` and `tint` (−100..100).
+    fn gains(temperature: f32, tint: f32) -> [f32; 3] {
+        let (t, n) = (temperature / 100.0, tint / 100.0);
+        [1.0 + 0.35 * t, 1.0 - 0.25 * n, 1.0 - 0.35 * t]
+    }
 
     /// How far from grey the linear colour `c` is: its channels' spread over their mean.
     fn cast(c: [f32; 3]) -> f32 {

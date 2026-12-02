@@ -1561,8 +1561,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     .as_ref()
                     .map(|s| s.label.clone())
                     .or_else(|| w.status.clone())
-                    .or_else(|| w.white_unread.then(|| Label::from(words.white_unreadable.clone())))
-                    .or_else(|| w.mix_unread.then(|| Label::from(words.auto_mix_unreadable.clone())))
+                    .or_else(|| w.white_unread.then(|| words.white_unreadable.clone()))
+                    .or_else(|| w.mix_unread.then(|| words.auto_mix_unreadable.clone()))
                     .or_else(|| {
                         w.last_done.as_ref().map(|(timing, backend)| {
                             let milliseconds = timing.as_millis().to_string();

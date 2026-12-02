@@ -483,11 +483,6 @@ impl<'p> Rows<'p> {
         self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, on: bool| set(settings, on)));
     }
 
-    /// Takes in an edit of the settings a section built itself.
-    pub(super) fn edit(&mut self, events: EditEvents<RawDevelopSettings>) {
-        self.pass.edit.extend(events);
-    }
-
     /// Asks the workspace for a change of the masks.
     pub(super) fn ask_mask(&mut self, pick: MaskPick) {
         self.pass.mask = Some(pick);
@@ -728,7 +723,7 @@ impl<'p> Rows<'p> {
                 self.pass.geometry = Some(GeometryPick::Reset);
             }
         });
-        if self.base.quarter_turns % 4 != 0 {
+        if !self.base.quarter_turns.is_multiple_of(4) {
             let degrees = (u32::from(self.base.quarter_turns % 4) * 90).to_string();
             Text::new(Label::from(words.opens_turned.fill(&[("degrees", degrees.as_str())]))).role(TypeRole::Caption).show(ui);
         }
