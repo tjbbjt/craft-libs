@@ -18,7 +18,9 @@ pub enum DevelopSection {
     ColorMixer,
     /// The grading wheels.
     ColorGrading,
-    /// Vignette and grain.
+    /// The lens's corrections.
+    Optics,
+    /// Vignette, grain, Glow and Lens Blur.
     Effects,
     /// The camera calibration.
     Calibration,
@@ -26,7 +28,8 @@ pub enum DevelopSection {
 
 impl DevelopSection {
     /// Every section, in the pane's order.
-    pub const ALL: [Self; 7] = [Self::Basic, Self::Curve, Self::Detail, Self::ColorMixer, Self::ColorGrading, Self::Effects, Self::Calibration];
+    pub const ALL: [Self; 8] =
+        [Self::Basic, Self::Curve, Self::Detail, Self::ColorMixer, Self::ColorGrading, Self::Optics, Self::Effects, Self::Calibration];
 
     /// The section's name, as the automation surface writes it and its open state is remembered under.
     pub fn name(self) -> &'static str {
@@ -36,6 +39,7 @@ impl DevelopSection {
             Self::Detail => "detail",
             Self::ColorMixer => "colorMixer",
             Self::ColorGrading => "colorGrading",
+            Self::Optics => "optics",
             Self::Effects => "effects",
             Self::Calibration => "calibration",
         }
@@ -54,6 +58,7 @@ impl DevelopSection {
                 (s.exposure, s.contrast, s.highlights, s.shadows, s.whites, s.blacks) =
                     (d.exposure, d.contrast, d.highlights, d.shadows, d.whites, d.blacks);
                 (s.texture, s.clarity, s.dehaze, s.vibrance, s.saturation) = (d.texture, d.clarity, d.dehaze, d.vibrance, d.saturation);
+                s.look = d.look;
             }
             Self::Curve => {
                 (s.curve_highlights, s.curve_lights, s.curve_darks, s.curve_shadows) =
@@ -80,10 +85,12 @@ impl DevelopSection {
                     (d.grade_shadows, d.grade_midtones, d.grade_highlights, d.grade_global);
                 (s.grade_blending, s.grade_balance) = (d.grade_blending, d.grade_balance);
             }
+            Self::Optics => s.lens.clone_from(&d.lens),
             Self::Effects => {
                 (s.vignette_amount, s.vignette_midpoint, s.vignette_roundness) = (d.vignette_amount, d.vignette_midpoint, d.vignette_roundness);
                 (s.vignette_feather, s.vignette_highlights, s.vignette_style) = (d.vignette_feather, d.vignette_highlights, d.vignette_style);
                 (s.grain_amount, s.grain_size, s.grain_roughness) = (d.grain_amount, d.grain_size, d.grain_roughness);
+                (s.glow, s.lens_blur) = (d.glow, d.lens_blur);
             }
             Self::Calibration => {
                 (s.shadow_tint, s.calibration_hue, s.calibration_sat) = (d.shadow_tint, d.calibration_hue, d.calibration_sat);

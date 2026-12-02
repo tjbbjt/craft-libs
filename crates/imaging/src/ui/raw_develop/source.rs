@@ -26,13 +26,39 @@ pub struct RawPreviewRequest {
     pub visible: PixelRect,
     /// Screen pixels per document pixel.
     pub zoom: f64,
+    /// What to show in place of the picture: what an Alt-dragged Detail slider acts on, or a mask's overlay.
+    pub view: Option<RawView>,
 }
 
 impl RawPreviewRequest {
     /// A request for `settings` at `revision`.
     pub fn new(revision: u64, settings: RawDevelopSettings, demosaic: Option<Demosaic>, visible: PixelRect, zoom: f64) -> Self {
-        Self { revision, settings, demosaic, visible, zoom }
+        Self { revision, settings, demosaic, visible, zoom, view: None }
     }
+
+    /// The request showing `view` in place of the picture.
+    pub fn view(mut self, view: Option<RawView>) -> Self {
+        self.view = view;
+        self
+    }
+}
+
+/// What the preview shows in place of the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RawView {
+    /// Sharpening's Amount is dragged with Alt: the picture in grey.
+    SharpenAmount,
+    /// Sharpening's Radius: the edges it adds.
+    SharpenRadius,
+    /// Sharpening's Detail: the edges it adds.
+    SharpenDetail,
+    /// Sharpening's Masking: where it applies, white.
+    SharpenMasking,
+    /// Luminance noise reduction: the picture in grey.
+    NoiseLuminance,
+    /// The mask at this index over the picture.
+    Mask(usize),
 }
 
 /// The app's develop: GPU or CPU passes, proxies, detail refinement, histograms, clipping masks and samples stay the

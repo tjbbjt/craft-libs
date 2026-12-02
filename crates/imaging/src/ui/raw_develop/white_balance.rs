@@ -74,6 +74,85 @@ pub(super) fn auto(source: &dyn RawDevelopSource, [width, height]: [u32; 2]) -> 
     (n > 0).then(|| sum.map(|v| v / n as f32)).and_then(neutral_linear)
 }
 
+/// The white balance presets, by the light they suit, at the colour temperature (kelvin) each stands for.
+pub(super) const PRESETS: [(WhitePreset, u32); 6] = [
+    (WhitePreset::Daylight, 5500),
+    (WhitePreset::Cloudy, 6500),
+    (WhitePreset::Shade, 7500),
+    (WhitePreset::Tungsten, 2850),
+    (WhitePreset::Fluorescent, 3800),
+    (WhitePreset::Flash, 5500),
+];
+
+/// A white balance preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum WhitePreset {
+    Daylight,
+    Cloudy,
+    Shade,
+    Tungsten,
+    Fluorescent,
+    Flash,
+}
+
+/// The chromaticity of a black body at `kelvin` (1667 … 25000), by the cubic fits of Kim et al. (2002) to the
+/// Planckian locus.
+fn planck_xy(kelvin: f32) -> [f64; 2] {
+    let t = f64::from(kelvin.clamp(1667.0, 25_000.0));
+    let (t2, t3) = (t * t, t * t * t);
+    let x = if t <= 4000.0 {
+        -0.266_123_9e9 / t3 - 0.234_358_9e6 / t2 + 0.877_695_6e3 / t + 0.179_910
+    } else {
+        -3.025_846_9e9 / t3 + 2.107_037_9e6 / t2 + 0.222_634_7e3 / t + 0.240_390
+    };
+    let (x2, x3) = (x * x, x * x * x);
+    let y = if t <= 2222.0 {
+        -1.106_381_4 * x3 - 1.348_110_20 * x2 + 2.185_558_32 * x - 0.202_196_83
+    } else if t <= 4000.0 {
+        -0.954_947_6 * x3 - 1.374_185_93 * x2 + 2.091_370_15 * x - 0.167_488_67
+    } else {
+        3.081_758_0 * x3 - 5.873_386_70 * x2 + 3.751_129_97 * x - 0.370_014_83
+    };
+    [x, y]
+}
+
+/// The linear sRGB colour of a white of chromaticity `xy` (Y = 1).
+fn xy_rgb([x, y]: [f64; 2]) -> [f64; 3] {
+    let (cx, cz) = (x / y, (1.0 - x - y) / y);
+    [
+        3.240_454_2 * cx - 1.537_138_5 - 0.498_531_4 * cz,
+        -0.969_266_0 * cx + 1.876_010_8 + 0.041_556_0 * cz,
+        0.055_643_4 * cx - 0.204_025_9 + 1.057_225_2 * cz,
+    ]
+}
+
+/// The Temperature and Tint that turn a picture balanced for light at `as_shot` kelvin into one balanced for
+/// `kelvin`, held to the sliders' range.
+pub(super) fn kelvin_shift(as_shot: f32, kelvin: f32) -> (f32, f32) {
+    let (from, to) = (xy_rgb(planck_xy(as_shot)), xy_rgb(planck_xy(kelvin)));
+    let g: [f64; 3] = std::array::from_fn(|c| (from[c] / to[c].max(1e-6)).max(1e-6));
+    let (gr, gb) = (g[0] / g[1], g[2] / g[1]);
+    let q = gr / gb;
+    let t = ((q - 1.0) / (0.35 * (q + 1.0))).clamp(-1.0, 1.0);
+    let green = ((1.0 + 0.35 * t) * (1.0 - 0.35 * t)).sqrt() / (gr * gb).sqrt();
+    let n = ((1.0 - green) / 0.25).clamp(-1.0, 1.0);
+    (((t * 100.0).round()) as f32, ((n * 100.0).round()) as f32)
+}
+
+/// The colour temperature, in kelvin, that Temperature `temperature` balances for in a picture shot at `as_shot`
+/// kelvin: the inverse of [`kelvin_shift`], to the nearest 50.
+pub(super) fn kelvin_of(as_shot: f32, temperature: f32) -> f32 {
+    let (mut lo, mut hi) = (2000.0f32, 12_000.0f32);
+    // Which way Temperature moves as the kelvin rises, by the shift itself.
+    let rising = kelvin_shift(as_shot, hi).0 > kelvin_shift(as_shot, lo).0;
+    for _ in 0..40 {
+        let mid = (lo + hi) / 2.0;
+        let t = kelvin_shift(as_shot, mid).0;
+        if (t < temperature) == rising { lo = mid } else { hi = mid }
+    }
+    ((lo + hi) / 2.0 / 50.0).round() * 50.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +175,17 @@ mod tests {
         }
         assert!(neutral([0.60, 0.55, 0.50]).is_some_and(|(t, _)| t < 0.0), "warm is cooled");
         assert!(neutral([0.50, 0.55, 0.60]).is_some_and(|(t, _)| t > 0.0), "cool is warmed");
+    }
+
+    /// Balancing a daylight shot for tungsten cools it, for shade warms it; the same light changes nothing, and the
+    /// kelvin a shift stands for comes back.
+    #[test]
+    fn presets_move_the_balance_the_right_way() {
+        assert!(kelvin_shift(5500.0, 2850.0).0 < 0.0, "tungsten cools a daylight shot");
+        assert!(kelvin_shift(5500.0, 7500.0).0 > 0.0, "shade warms it");
+        assert_eq!(kelvin_shift(5500.0, 5500.0), (0.0, 0.0));
+        let (t, _) = kelvin_shift(5000.0, 6000.0);
+        assert!((kelvin_of(5000.0, t) - 6000.0).abs() <= 300.0, "{}", kelvin_of(5000.0, t));
     }
 
     /// A clipped or black pixel says nothing about the light: no settings.

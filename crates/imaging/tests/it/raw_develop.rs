@@ -966,3 +966,80 @@ fn a_sections_reset_and_eye_act_on_its_settings_only() {
     fixture.key(Key::Z, Modifiers::COMMAND).idle(4);
     assert_eq!(fields(&host)["exposure"].as_f64(), Some(1.0), "in one step");
 }
+
+/// A new mask is picked and shown in the Masks pane; a colour picked on the picture joins a colour range; Delete takes
+/// the mask away again, in one step each.
+#[test]
+fn masks_are_made_picked_and_deleted() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let set = |fixture: &mut Fixture, field: &str, value: serde_json::Value| {
+        let out = host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value);
+        fixture.idle(4);
+        out
+    };
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields")
+    };
+    set(&mut fixture, "newMask", serde_json::json!("radial")).expect("a radial mask");
+    set(&mut fixture, "newMask", serde_json::json!("color")).expect("a colour range");
+    let made = fields(&host);
+    assert_eq!((made["masks"].as_array().map(Vec::len), made["maskSelected"].as_u64(), made["pane"].as_str()), (Some(2), Some(1), Some("masks")));
+    set(&mut fixture, "maskColorAt", serde_json::json!([10.0, 10.0])).expect("a colour read");
+    assert_eq!(fields(&host)["masks"][1]["shape"]["samples"].as_array().map(Vec::len), Some(1));
+    assert!(set(&mut fixture, "newMask", serde_json::json!("sparkles")).is_err(), "an unknown kind is refused");
+    assert!(fixture.by_label("Delete Mask").is_some(), "the pane shows the picked mask");
+    let delete = fixture.by_label("Delete Mask").expect("Delete Mask");
+    fixture.click(&delete).idle(4);
+    assert_eq!(fields(&host)["masks"].as_array().map(Vec::len), Some(1));
+}
+
+/// With the shot's colour temperature known, a preset balances for its light (Tungsten cools a daylight shot) and the
+/// row says what the picture is balanced for; without it a preset is refused.
+#[test]
+fn a_white_balance_preset_balances_for_its_light() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let set = |fixture: &mut Fixture, value: serde_json::Value| {
+        let out = host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, "whiteBalance", value);
+        fixture.idle(4);
+        out
+    };
+    assert!(set(&mut fixture, serde_json::json!(2850)).is_err(), "no shot temperature, no preset");
+    host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_as_shot_kelvin(Some(5500.0));
+    fixture.idle(4);
+    set(&mut fixture, serde_json::json!(2850)).expect("tungsten");
+    let temperature = host.borrow_mut().get_mut::<Hosted>().expect("open").workspace().session().temperature;
+    assert!(temperature < 0.0, "cooled: {temperature}");
+    assert!(fixture.texts().iter().any(|run| run.text.starts_with("Balanced for about")), "the row says the light it balances for");
+}
+
+/// Merge to HDR asks the app for the picked raws, and waits for two of them.
+#[test]
+fn merge_asks_for_the_picked_raws() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let items = (0..3).map(|k| RawFilmItem::new(format!("IMG_{k}.CR2"))).collect();
+    let open = open(RawTarget::OpenRaw).filmstrip(items, 0);
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let mut set = |field: &str, value: serde_json::Value| {
+        host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value)
+    };
+    assert!(set("merge", serde_json::json!("hdr")).is_err(), "one raw picked");
+    set("picked", serde_json::json!([0, 2])).expect("two picked");
+    set("merge", serde_json::json!("hdr")).expect("merged");
+    fixture.idle(4);
+    let merged = events(&host).into_iter().any(|e| matches!(e, RawDevelopEvent::Merge { from, .. } if from == vec![0, 2]));
+    assert!(merged, "the app is asked to merge tiles 0 and 2");
+}

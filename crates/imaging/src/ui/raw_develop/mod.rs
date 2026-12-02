@@ -17,6 +17,7 @@ pub(crate) mod controls;
 mod crop;
 pub(crate) mod filmstrip;
 mod gray_mix;
+mod masking;
 mod mixer;
 mod presets;
 mod preview;
@@ -60,12 +61,13 @@ use craft_ui::sections::{DialogRole, FooterButton};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
-pub use controls::{AutoPoint, GeometryPick, PointPick, RawDevelopPanel, RawDevelopPanelOutput, RawPane, WhiteBalancePick};
+pub use controls::{AutoPoint, GeometryPick, LensStatus, PointPick, RawDevelopPanel, RawDevelopPanelOutput, RawPane, WhiteBalancePick};
 pub use filmstrip::{ColorLabel, FilmPicks, RatingFilter, RawFilmItem, RawFilmstrip};
+pub use masking::{BrushSettings, MaskPick, NewMask};
 pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use sections::{DevelopSection, without_hidden};
-pub use source::{RawDevelopSource, RawPreviewRequest};
+pub use source::{RawDevelopSource, RawPreviewRequest, RawView};
 pub use targeted::TargetMode;
 pub use words::RawDevelopWords;
 
@@ -233,6 +235,27 @@ pub enum RawDevelopEvent {
         /// The preset's name.
         name: String,
     },
+    /// The Optics section's Download Lens Database: the app fetches the lens database and says how it goes
+    /// ([`RawDevelopWorkspace::set_lens_status`]).
+    DownloadLensDatabase,
+    /// Merge to HDR or to Panorama of raws `from` (filmstrip tiles, two or more): the app merges them into a new
+    /// picture.
+    Merge {
+        /// HDR or panorama.
+        kind: MergeKind,
+        /// The filmstrip tiles merged, in order.
+        from: Vec<usize>,
+    },
+}
+
+/// What a merge of several raws makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum MergeKind {
+    /// One picture of a wider range of light from exposures of the same scene.
+    Hdr,
+    /// One wider picture from overlapping shots.
+    Panorama,
 }
 
 /// How the workspace finished.
@@ -295,6 +318,10 @@ enum RawTool {
     Crop,
     /// Drag on Picture: a drag up or down changes the bands of the colour pressed.
     Targeted(TargetMode),
+    /// The picked mask's tool: a drag lays its gradient or paints its brush, a click adds a colour to its range.
+    Mask,
+    /// Lens Blur's Pick Focus: a click sets the point in focus.
+    Focus,
 }
 
 /// What a footer button does.
@@ -356,6 +383,20 @@ enum Action {
     Label(ColorLabel),
     /// An undo or redo.
     Step(Step),
+    /// Download Lens Database.
+    DownloadLenses,
+    /// Lens Blur's Pick Focus.
+    FocusPicker,
+    /// A click of Pick Focus, at a document point.
+    FocusAt([f64; 2]),
+    /// What the Masks pane asked.
+    Mask(MaskPick),
+    /// The brush the Masks pane set.
+    Brush(BrushSettings),
+    /// The grid view shows, or goes.
+    Grid(bool),
+    /// Merge the picked raws.
+    Merge(MergeKind),
 }
 
 /// The largest crop of `aspect` (width over height, in pixels; `None` the picture's own) centred in `crop`, held to the
@@ -384,6 +425,10 @@ fn panel_actions(out: RawDevelopPanelOutput, queued: &mut Vec<Action>) -> Option
         out.geometry.map(Action::Geometry),
         out.targeted.map(Action::Targeted),
         out.toggled.map(Action::Toggle),
+        out.download_lenses.then_some(Action::DownloadLenses),
+        out.focus_picker.then_some(Action::FocusPicker),
+        out.mask.map(Action::Mask),
+        out.brush.map(Action::Brush),
     ];
     queued.extend(asks.into_iter().flatten());
     out.demosaic
@@ -464,6 +509,21 @@ pub struct RawDevelopWorkspace {
     /// being typed for a new one.
     snapshots: std::collections::HashMap<usize, Vec<RawPreset>>,
     snapshot_draft: String,
+    /// The colour temperature the shown raw was shot at, in kelvin, when the app knows it.
+    as_shot_kelvin: Option<f32>,
+    /// What the app knows of the shown raw's lens.
+    lens_status: LensStatus,
+    /// What an Alt-drag of a Detail slider shows in place of the picture while it lasts.
+    detail_view: Option<RawView>,
+    /// The mask the Masks pane shows, whether its overlay shows, the brush, and the mask tool's drag.
+    mask_selected: Option<usize>,
+    mask_overlay: bool,
+    brush: BrushSettings,
+    mask_drag: masking::MaskDrag,
+    /// The settings at the start of a mask tool's drag, while it runs.
+    mask_held: Option<RawDevelopSettings>,
+    /// The grid view in place of the picture.
+    grid: bool,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -520,10 +580,30 @@ impl RawDevelopWorkspace {
             output_line: None,
             snapshots: std::collections::HashMap::new(),
             snapshot_draft: String::new(),
+            as_shot_kelvin: None,
+            lens_status: LensStatus::Unknown,
+            detail_view: None,
+            mask_selected: None,
+            mask_overlay: true,
+            brush: BrushSettings::default(),
+            mask_drag: masking::MaskDrag::default(),
+            mask_held: None,
+            grid: false,
             last_done: None,
             queued: Vec::new(),
             requested: None,
         }
+    }
+
+    /// Tells the workspace the colour temperature the shown raw was shot at (kelvin), when the app knows it: the
+    /// White Balance presets show.
+    pub fn set_as_shot_kelvin(&mut self, kelvin: Option<f32>) {
+        self.as_shot_kelvin = kelvin.filter(|k| k.is_finite() && (1500.0..=25_000.0).contains(k));
+    }
+
+    /// Tells the workspace what the app knows of the shown raw's lens, for the Optics section.
+    pub fn set_lens_status(&mut self, status: LensStatus) {
+        self.lens_status = status;
     }
 
     /// The settings as they are now.
@@ -554,6 +634,16 @@ impl RawDevelopWorkspace {
         self.crop_drag = crop::CropDrag::default();
         self.target_drag = targeted::TargetDrag::default();
         self.target_held = None;
+        self.mask_drag = masking::MaskDrag::default();
+        self.mask_held = None;
+        self.mask_selected = (!self.settings.masks.is_empty()).then_some(0);
+        self.detail_view = None;
+        // The app tells the new raw's own: the last raw's kelvin and lens say nothing of this one.
+        self.as_shot_kelvin = None;
+        self.lens_status = LensStatus::Unknown;
+        if matches!(self.tool, RawTool::Mask | RawTool::Focus) {
+            self.tool = RawTool::Hand;
+        }
         (self.white_unread, self.mix_unread) = (false, false);
     }
 
@@ -667,17 +757,20 @@ impl RawDevelopWorkspace {
         match &event {
             EditEvent::Update { value, .. } => {
                 self.diagnostic = alt.then(|| diagnostic_of(&self.settings, value)).flatten().or(self.diagnostic);
+                self.detail_view = alt.then(|| view_of(&self.settings, value)).flatten().or(self.detail_view);
                 self.settings = value.clone();
             }
             EditEvent::Set { after, .. } | EditEvent::Commit { after, .. } => {
                 self.settings = after.clone();
                 self.diagnostic = None;
+                self.detail_view = None;
             }
             EditEvent::Cancel { before, .. } => {
                 if let Some(Mixed::Same(before)) = before {
                     self.settings = before.clone();
                 }
                 self.diagnostic = None;
+                self.detail_view = None;
             }
             _ => {}
         }
@@ -720,7 +813,15 @@ impl RawDevelopWorkspace {
         let Some(canvas) = self.canvas else { return };
         let size = [self.size.width, self.size.height];
         match self.tool {
-            RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor => {}
+            RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor | RawTool::Focus => {}
+            RawTool::Mask => {
+                let mut pass = self.mask_drag.pass(None, size, self.brush);
+                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+                if let Some(start) = self.mask_held.take() {
+                    self.settings = start;
+                }
+                self.mask_drag.take_events();
+            }
             RawTool::Crop => {
                 let mut pass = self.crop_drag.pass(self.settings.crop, self.settings.straighten, size);
                 ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
@@ -939,6 +1040,11 @@ impl RawDevelopWorkspace {
         let read = match (value.as_str(), point) {
             (Some("asShot"), _) => self.white(source, WhiteBalancePick::AsShot, name),
             (Some("auto"), _) => self.white(source, WhiteBalancePick::Auto, name),
+            (None, None) if value.is_u64() => {
+                let kelvin = value.as_u64().and_then(|k| u32::try_from(k).ok()).filter(|k| (2000..=12_000).contains(k));
+                let kelvin = kelvin.ok_or_else(|| FieldRefusal::Rejects(value).message(field))?;
+                self.white(source, WhiteBalancePick::Kelvin(kelvin), name)
+            }
             (_, Some(at)) => self.white_at(source, at, name),
             _ => return Err(FieldRefusal::Rejects(value).message(field)),
         };
@@ -1011,6 +1117,10 @@ impl RawDevelopWorkspace {
                 None => return false,
             },
             WhiteBalancePick::Picker => self.tool = RawTool::WhiteBalance,
+            WhiteBalancePick::Kelvin(kelvin) => match self.as_shot_kelvin {
+                Some(as_shot) => self.set_white(white_balance::kelvin_shift(as_shot, kelvin as f32), name),
+                None => return false,
+            },
         }
         true
     }
@@ -1164,6 +1274,23 @@ impl RawDevelopWorkspace {
     }
 }
 
+/// What an Alt-drag of a Detail slider shows in place of the picture: the slider that moved.
+fn view_of(before: &RawDevelopSettings, after: &RawDevelopSettings) -> Option<RawView> {
+    if after.sharpen_amount != before.sharpen_amount {
+        Some(RawView::SharpenAmount)
+    } else if after.sharpen_radius != before.sharpen_radius {
+        Some(RawView::SharpenRadius)
+    } else if after.sharpen_detail != before.sharpen_detail {
+        Some(RawView::SharpenDetail)
+    } else if after.sharpen_masking != before.sharpen_masking {
+        Some(RawView::SharpenMasking)
+    } else if after.noise_luminance != before.noise_luminance || after.noise_luminance_detail != before.noise_luminance_detail {
+        Some(RawView::NoiseLuminance)
+    } else {
+        None
+    }
+}
+
 /// The clipping overlay an Alt-drag of a tone control shows: Exposure and Whites the highlights, Blacks the shadows.
 fn diagnostic_of(before: &RawDevelopSettings, after: &RawDevelopSettings) -> Option<ClippingDiagnostic> {
     if after.blacks != before.blacks {
@@ -1282,9 +1409,19 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 actions.borrow_mut().push(Action::Snapshot(pick));
                             }
                         }
-                        RawPane::Edit | RawPane::Crop => {}
+                        RawPane::Edit | RawPane::Crop | RawPane::Masks => {}
                     }
-                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone())).pane(w.pane).hidden(w.hidden.clone());
+                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()))
+                        .pane(w.pane)
+                        .hidden(w.hidden.clone())
+                        .lens_status(w.lens_status.clone())
+                        .brush(w.brush);
+                    if let Some(kelvin) = w.as_shot_kelvin {
+                        panel = panel.as_shot_kelvin(kelvin);
+                    }
+                    if let Some(at) = w.mask_selected {
+                        panel = panel.mask_selected(at);
+                    }
                     if let Some(at) = w.point_selected {
                         panel = panel.point_selected(at);
                     }
@@ -1307,6 +1444,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         (RawPane::Crop, "crop", &words.section_crop, opening),
                         (RawPane::Presets, "bookmark", &words.section_presets, true),
                         (RawPane::Snapshots, "history", &words.section_snapshots, true),
+                        (RawPane::Masks, "target", &words.pane_masks, true),
                     ];
                     for (pane, icon, word, shown) in panes {
                         if !shown {
@@ -1383,8 +1521,13 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
 
                 // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
                 let (visible, zoom) = w.visible();
-                let key = (revision, settings_hash_key, format!("{visible:?}"), zoom.to_bits());
-                let request = RawPreviewRequest::new(revision, without_hidden(&w.settings, &w.hidden), w.demosaic, visible, zoom);
+                // While the Masks pane shows a picked mask with its overlay on, the overlay shows; an Alt-drag of a Detail
+                // slider shows what it acts on.
+                let overlay =
+                    (w.pane == RawPane::Masks && w.mask_overlay).then_some(w.mask_selected).flatten().filter(|at| *at < w.settings.masks.len());
+                let preview_view = w.detail_view.or(overlay.map(RawView::Mask));
+                let key = (revision, settings_hash_key, format!("{visible:?}{preview_view:?}"), zoom.to_bits());
+                let request = RawPreviewRequest::new(revision, without_hidden(&w.settings, &w.hidden), w.demosaic, visible, zoom).view(preview_view);
                 let status = cx.pending(key, || source.develop(&request)).clone();
                 if let Pending::Ready(done) = &status {
                     w.last_done = Some((done.timing, done.backend.clone()));
@@ -1431,7 +1574,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let mut picked = None;
                 let mut hover = None;
                 let mut canvas_id = None;
-                let (mut white_at, mut point_at) = (None, None);
+                let (mut white_at, mut point_at, mut focus_at) = (None, None, None);
 
                 Stack::new().fill().command_scope(ScopeCommand::SCOPE).show(ui, |ui, scope_cx| {
                     while let Some((command, _)) = scope_cx.take_command::<ScopeCommand>() {
@@ -1454,6 +1597,22 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     if let Some(next) = rating_filter_select(ui, &words, filter) {
                                         actions.borrow_mut().push(Action::Filter(next));
                                     }
+                                    let picked_many = picks.chosen().len() > 1;
+                                    Row::new().show(ui, |ui, _| {
+                                        let grid_word = if w.grid { &words.filmstrip_view } else { &words.grid_view };
+                                        if clicked(&Button::new(grid_word.clone()).id_salt("raw-grid").show(ui)) {
+                                            actions.borrow_mut().push(Action::Grid(!w.grid));
+                                        }
+                                    });
+                                    Row::new().show(ui, |ui, _| {
+                                        for (kind, word) in [(MergeKind::Hdr, &words.merge_hdr), (MergeKind::Panorama, &words.merge_panorama)] {
+                                            let button =
+                                                Button::new(word.clone()).id_salt(("raw-merge", format!("{kind:?}"))).enabled(picked_many).show(ui);
+                                            if clicked(&button) {
+                                                actions.borrow_mut().push(Action::Merge(kind));
+                                            }
+                                        }
+                                    });
                                     for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
                                         Row::new().show(ui, |ui, _| {
                                             for one in which {
@@ -1487,6 +1646,20 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             }
                             if let Some(stand_in) = &stand_in {
                                 show_stand_in(ui, stand_in);
+                                return;
+                            }
+                            // The grid view: every raw, larger, in place of the picture; a pick shows that raw.
+                            if w.grid && show_strip {
+                                let mut grid_current = current;
+                                let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut grid_current))
+                                    .grid(true)
+                                    .picks(&mut picks)
+                                    .filter(w.rating_filter)
+                                    .show(ui);
+                                if grid_current != current {
+                                    current = grid_current;
+                                    picked = Some(grid_current);
+                                }
                                 return;
                             }
                             if let Some(readouts) = &readouts {
@@ -1542,7 +1715,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 picture.set_clip_rect(clip.intersect(picture.clip_rect()));
                             }
                             let out = match tool {
-                                RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor => canvas.show(&mut picture),
+                                RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor | RawTool::Focus => canvas.show(&mut picture),
+                                RawTool::Mask => {
+                                    let shape = w.mask_selected.and_then(|at| w.settings.masks.get(at)).map(|m| m.shape.clone());
+                                    let mut pass = w.mask_drag.pass(shape, size, w.brush);
+                                    canvas.tool(&mut pass).show(&mut picture)
+                                }
                                 RawTool::Zoom => {
                                     let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
                                     zoom.options = navigation;
@@ -1571,6 +1749,18 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     on_screen.to_screen(craft_behavior::kurbo::Point::new(x, y))
                                 });
                             }
+                            // The picked mask's gradient over the picture, while the Masks pane shows.
+                            if w.pane == RawPane::Masks
+                                && let Some(shape) = w
+                                    .mask_drag
+                                    .live()
+                                    .cloned()
+                                    .or_else(|| w.mask_selected.and_then(|at| w.settings.masks.get(at)).map(|m| m.shape.clone()))
+                            {
+                                let on_screen = view.view();
+                                let (fw, fh) = (f64::from(size[0]), f64::from(size[1]));
+                                masking::paint(&picture, &shape, |[x, y]| on_screen.to_screen(craft_behavior::kurbo::Point::new(x * fw, y * fh)));
+                            }
                             ui.advance_cursor_after_rect(picture_rect);
                             if let Some(clip) = picture_clip {
                                 split_line(ui, picture_rect, clip);
@@ -1581,6 +1771,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             }
                             if tool == RawTool::PointColor && out.response.clicked() {
                                 point_at = out.hover.map(|point| [point.x, point.y]);
+                            }
+                            if tool == RawTool::Focus && out.response.clicked() {
+                                focus_at = out.hover.map(|point| [point.x, point.y]);
                             }
                             hover = out.hover.map(|point| [point.x, point.y]);
                         });
@@ -1598,6 +1791,13 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 if let RawTool::Targeted(mode) = w.tool {
                     let events = w.target_drag.take_events();
                     w.drag_on_picture(source, mode, events, Arc::from(words.targeted_step.as_str()));
+                }
+                if w.tool == RawTool::Mask {
+                    let events = w.mask_drag.take_events();
+                    w.mask_events(source, events, Arc::from(words.mask_step.as_str()));
+                }
+                if let Some(at) = focus_at {
+                    actions.borrow_mut().push(Action::FocusAt(at));
                 }
                 if let Some(index) = picked {
                     actions.borrow_mut().push(Action::Show(index));
@@ -1682,7 +1882,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     if pane == RawPane::Crop && self.target == RawTarget::OpenRaw {
                         self.end_gesture(&ctx, CancelReason::Removed);
                         self.tool = RawTool::Crop;
-                    } else if self.tool == RawTool::Crop {
+                    } else if matches!(self.tool, RawTool::Crop | RawTool::Mask) {
                         self.end_gesture(&ctx, CancelReason::Removed);
                         self.tool = RawTool::Hand;
                     }
@@ -1717,6 +1917,24 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::Filter(filter) => self.rating_filter = filter,
                 Action::Label(label) => self.label(Some(label), true),
                 Action::Step(_) => {}
+                Action::DownloadLenses => events.push(RawDevelopEvent::DownloadLensDatabase),
+                Action::FocusPicker => {
+                    self.end_gesture(&ctx, CancelReason::Removed);
+                    self.tool = RawTool::Focus;
+                }
+                Action::FocusAt(at) => self.focus_at(at, Arc::from(words.lens_blur.as_str())),
+                Action::Mask(pick) => {
+                    self.end_gesture(&ctx, CancelReason::Removed);
+                    self.mask_pick(pick, &words);
+                }
+                Action::Brush(brush) => self.brush = brush,
+                Action::Grid(on) => self.grid = on,
+                Action::Merge(kind) => {
+                    let from = self.picks.chosen().to_vec();
+                    if from.len() > 1 {
+                        events.push(RawDevelopEvent::Merge { kind, from });
+                    }
+                }
             }
         }
         events.append(&mut self.queued);
@@ -1767,8 +1985,14 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 RawPane::Crop => "crop",
                 RawPane::Presets => "presets",
                 RawPane::Snapshots => "snapshots",
+                RawPane::Masks => "masks",
             };
             map.insert("pane".to_owned(), serde_json::Value::from(pane));
+            map.insert("maskSelected".to_owned(), self.mask_selected.map_or(serde_json::Value::Null, serde_json::Value::from));
+            map.insert("maskOverlay".to_owned(), serde_json::Value::Bool(self.mask_overlay));
+            map.insert("grid".to_owned(), serde_json::Value::Bool(self.grid));
+            map.insert("asShotKelvin".to_owned(), self.as_shot_kelvin.map_or(serde_json::Value::Null, serde_json::Value::from));
+            map.insert("lensStatus".to_owned(), serde_json::Value::from(lens_status_json(&self.lens_status)));
             map.insert("hidden".to_owned(), self.hidden.iter().map(|s| serde_json::Value::from(s.name())).collect());
             map.insert("outputLine".to_owned(), self.output_line.as_ref().map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.as_str())));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
@@ -1810,6 +2034,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     Some("crop") if self.target == RawTarget::OpenRaw => RawPane::Crop,
                     Some("presets") => RawPane::Presets,
                     Some("snapshots") => RawPane::Snapshots,
+                    Some("masks") => RawPane::Masks,
                     _ => return Err(FieldRefusal::Rejects(&value).message(field)),
                 };
                 self.pane = pane;
@@ -1920,6 +2145,75 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Ok(())
             }
             "view" => self.set_view(&value),
+            "grid" => {
+                self.grid = flag(field, &value)?;
+                Ok(())
+            }
+            "maskOverlay" => {
+                self.mask_overlay = flag(field, &value)?;
+                Ok(())
+            }
+            "newMask" => {
+                let kind = value.as_str().and_then(NewMask::from_name).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                if self.settings.masks.len() >= crate::raw::MAX_MASKS {
+                    return Err(FieldRefusal::Rejects(&value).message(field));
+                }
+                self.mask_pick(MaskPick::New(kind), &words);
+                Ok(())
+            }
+            "maskSelected" => {
+                let at = value
+                    .as_u64()
+                    .and_then(|at| usize::try_from(at).ok())
+                    .filter(|at| *at < self.settings.masks.len())
+                    .ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                self.mask_selected = Some(at);
+                Ok(())
+            }
+            "maskColorAt" => {
+                let at = value
+                    .as_array()
+                    .and_then(|point| match point.as_slice() {
+                        [x, y] => Some([x.as_f64()?, y.as_f64()?]),
+                        _ => None,
+                    })
+                    .ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                if self.mask_sample(source, at, Arc::from(words.mask_step.as_str())) {
+                    Ok(())
+                } else {
+                    Err(FieldRefusal::Rejects(&value).message(field))
+                }
+            }
+            "focusAt" => {
+                let at = value
+                    .as_array()
+                    .and_then(|point| match point.as_slice() {
+                        [x, y] => Some([x.as_f64()?, y.as_f64()?]),
+                        _ => None,
+                    })
+                    .ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                self.focus_at(at, Arc::from(words.lens_blur.as_str()));
+                Ok(())
+            }
+            "downloadLensDatabase" => {
+                if flag(field, &value)? {
+                    self.queued.push(RawDevelopEvent::DownloadLensDatabase);
+                }
+                Ok(())
+            }
+            "merge" => {
+                let kind = match value.as_str() {
+                    Some("hdr") => MergeKind::Hdr,
+                    Some("panorama") => MergeKind::Panorama,
+                    _ => return Err(FieldRefusal::Rejects(&value).message(field)),
+                };
+                let from = self.picks.chosen().to_vec();
+                if from.len() < 2 {
+                    return Err(FieldRefusal::Inactive.message(field));
+                }
+                self.queued.push(RawDevelopEvent::Merge { kind, from });
+                Ok(())
+            }
             "scope" => {
                 let settings: ScopeSettings = serde_json::from_value(value.clone()).map_err(|_| FieldRefusal::Rejects(&value).message(field))?;
                 self.scope.get_or_insert_with(ScopePanelState::default).settings = settings;
@@ -1947,6 +2241,109 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let _ = (ctx, source);
         self.settings.validate_changes(&self.stored).ok()?;
         Some(self.result(self.target.accept()))
+    }
+}
+
+/// The automation's word for what the app knows of the lens.
+fn lens_status_json(status: &LensStatus) -> String {
+    match status {
+        LensStatus::NoLensInfo => "noLensInfo".to_owned(),
+        LensStatus::NoDatabase => "noDatabase".to_owned(),
+        LensStatus::Downloading(done) => format!("downloading {done}%"),
+        LensStatus::Failed(why) => format!("failed: {why}"),
+        LensStatus::NotFound(lens) => format!("notFound: {lens}"),
+        LensStatus::Found(lens) => format!("found: {lens}"),
+        _ => "unknown".to_owned(),
+    }
+}
+
+impl RawDevelopWorkspace {
+    /// Does what the Masks pane asked: a new mask (named for its kind and number, picked, its tool on for the kinds
+    /// drawn on the picture), a mask picked or deleted, the tool, or the overlay.
+    fn mask_pick(&mut self, pick: MaskPick, words: &RawDevelopWords) {
+        let name: Arc<str> = Arc::from(words.mask_step.as_str());
+        match pick {
+            MaskPick::New(kind) => {
+                if self.settings.masks.len() >= crate::raw::MAX_MASKS {
+                    return;
+                }
+                let mut next = self.settings.clone();
+                next.masks.push(crate::raw::LocalMask::new(String::new(), kind.shape()));
+                let at = next.masks.len() - 1;
+                if self.apply(next, name) {
+                    self.mask_selected = Some(at);
+                    self.pane = RawPane::Masks;
+                    if !matches!(kind, NewMask::Subject | NewMask::Sky | NewMask::Luminance) {
+                        self.tool = RawTool::Mask;
+                    }
+                }
+            }
+            MaskPick::Select(at) if at < self.settings.masks.len() => self.mask_selected = Some(at),
+            MaskPick::Delete(at) if at < self.settings.masks.len() => {
+                let mut next = self.settings.clone();
+                next.masks.remove(at);
+                let left = next.masks.len();
+                self.apply(next, name);
+                self.mask_selected = (left > 0).then(|| at.min(left - 1));
+                if self.tool == RawTool::Mask {
+                    self.tool = RawTool::Hand;
+                }
+            }
+            MaskPick::Draw if self.mask_selected.is_some_and(|at| at < self.settings.masks.len()) => self.tool = RawTool::Mask,
+            MaskPick::Overlay(on) => self.mask_overlay = on,
+            _ => {}
+        }
+    }
+
+    /// Takes in what the mask tool did: the shape shown live while a drag runs, one step when it ends; a click on a
+    /// colour range adds the colour there.
+    fn mask_events(&mut self, source: &dyn RawDevelopSource, events: Vec<masking::MaskEvent>, name: Arc<str>) {
+        let Some(at) = self.mask_selected.filter(|at| *at < self.settings.masks.len()) else { return };
+        for event in events {
+            match event {
+                masking::MaskEvent::Live(shape) => {
+                    let start = self.mask_held.get_or_insert_with(|| self.settings.clone()).clone();
+                    self.settings = masking::with_shape(&start, at, shape);
+                }
+                masking::MaskEvent::Done(shape) => {
+                    let start = self.mask_held.take().unwrap_or_else(|| self.settings.clone());
+                    self.settings = start;
+                    self.apply(masking::with_shape(&self.settings, at, shape), name.clone());
+                }
+                masking::MaskEvent::Sample(point) => {
+                    self.mask_sample(source, point, name.clone());
+                }
+                masking::MaskEvent::Cancel => {
+                    if let Some(start) = self.mask_held.take() {
+                        self.settings = start;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds the colour at document point `at` of the picture before the settings to the picked colour range, as a
+    /// step named `name`. False when no colour range is picked, it holds all it can, or the point can't be read.
+    fn mask_sample(&mut self, source: &dyn RawDevelopSource, at: [f64; 2], name: Arc<str>) -> bool {
+        let Some(index) = self.mask_selected.filter(|i| *i < self.settings.masks.len()) else { return false };
+        let Some(ScopeReadout::Rgb(rgb)) = source.sample(at, true, false) else { return false };
+        let mut next = self.settings.clone();
+        let Some(crate::raw::LocalMask { shape: crate::raw::MaskShape::Color { samples, .. }, .. }) = next.masks.get_mut(index) else { return false };
+        if samples.len() >= crate::raw::MAX_RANGE_COLORS {
+            return false;
+        }
+        samples.push(rgb);
+        self.apply(next, name)
+    }
+
+    /// Lens Blur's point in focus set to document point `at`, as a step named `name`.
+    fn focus_at(&mut self, at: [f64; 2], name: Arc<str>) {
+        let (w, h) = (f64::from(self.size.width.max(1)), f64::from(self.size.height.max(1)));
+        let mut next = self.settings.clone();
+        next.lens_blur.focus = crate::raw::BlurFocus::Point;
+        next.lens_blur.point = [(at[0] / w).clamp(0.0, 1.0) as f32, (at[1] / h).clamp(0.0, 1.0) as f32];
+        self.apply(next, name);
+        self.tool = RawTool::Hand;
     }
 }
 

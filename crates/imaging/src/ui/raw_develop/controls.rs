@@ -5,6 +5,7 @@ use std::ops::RangeInclusive;
 use craft_behavior::{EditEvent, EditEvents, IconId, Mixed};
 use craft_theme::{ControlSize, TypeRole};
 use craft_ui::buttons::{Button, IconButton, ToggleButton};
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, EditResponse, Entry, NoValue, Outcome, Pattern, Props, SaveKey, Show as _, ShowContainer as _, clicked};
 use craft_ui::display::Text;
 use craft_ui::form::SliderField;
@@ -17,11 +18,13 @@ use craft_ui::value_drag::TrackFace;
 use egui::{Color32, Response, Ui};
 
 use super::Demosaic;
+use super::masking::{self, BrushSettings, MaskPick};
 use super::mixer;
 use super::sections::DevelopSection;
 use super::targeted::TargetMode;
+use super::white_balance::{PRESETS, WhitePreset, kelvin_of, kelvin_shift};
 use super::words::RawDevelopWords;
-use crate::raw::{MAX_POINT_COLORS, PointColorSample, RawDevelopSettings, VignetteStyle};
+use crate::raw::{BlurFocus, LookProfile, MAX_POINT_COLORS, PointColorSample, RawDevelopSettings, VignetteStyle};
 use crate::ui::curve::{Curve, CurveEditor, ToneRamp};
 
 /// What the control column reports.
@@ -50,6 +53,35 @@ pub struct RawDevelopPanelOutput {
     pub targeted: Option<TargetMode>,
     /// A section's eye was clicked: its effect shows again, or goes.
     pub toggled: Option<DevelopSection>,
+    /// The Optics section's Download Lens Database was pressed.
+    pub download_lenses: bool,
+    /// Lens Blur's Pick Focus was pressed: a click on the picture sets the point in focus.
+    pub focus_picker: bool,
+    /// What the Masks pane asked for this pass.
+    pub mask: Option<MaskPick>,
+    /// The brush the Masks pane set this pass.
+    pub brush: Option<BrushSettings>,
+}
+
+/// What the app knows of the photo's lens, for the Optics section.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LensStatus {
+    /// Nothing said: the app looks lenses up in no database (a filter on a picture, say).
+    #[default]
+    Unknown,
+    /// The photo names no lens.
+    NoLensInfo,
+    /// The lens database isn't on this computer yet; it can be downloaded.
+    NoDatabase,
+    /// The lens database is downloading: this much is done, 0 … 100.
+    Downloading(u8),
+    /// The lens database couldn't be downloaded, for this reason.
+    Failed(String),
+    /// The database has no profile for the lens named.
+    NotFound(String),
+    /// The database's profile for the lens named.
+    Found(String),
 }
 
 /// What the Crop section asks of the workspace.
@@ -149,6 +181,8 @@ pub enum WhiteBalancePick {
     Auto,
     /// The White Balance tool, to click something that should be grey.
     Picker,
+    /// A preset: the balance for light of this colour temperature, in kelvin.
+    Kelvin(u32),
 }
 
 /// The White Balance select's entries; Custom is shown, never picked.
@@ -156,6 +190,7 @@ pub enum WhiteBalancePick {
 enum WhiteShown {
     AsShot,
     Auto,
+    Preset(WhitePreset),
     Custom,
 }
 
@@ -210,6 +245,47 @@ macro_rules! slider {
         }
     };
 }
+
+/// A slider row over the settings field `$group.$field`, labelled by the word `$word`.
+macro_rules! nested {
+    ($group:ident . $field:ident : $word:ident, $min:expr, $max:expr) => {
+        Slider {
+            key: concat!(stringify!($group), "_", stringify!($field)),
+            word: |w| &w.$word,
+            get: |s| s.$group.$field,
+            set: |s, v| s.$group.$field = v,
+            min: $min,
+            max: $max,
+            step: 1.0,
+            stops: None,
+        }
+    };
+}
+
+/// The profile's Amount, under its select.
+const LOOK: &[Slider] = &[nested!(look.amount: look_amount, 0.0, 200.0)];
+
+/// The profile corrections' amounts.
+const OPTICS_PROFILE: &[Slider] =
+    &[nested!(lens.profile_distortion: lens_profile_distortion, 0.0, 200.0), nested!(lens.profile_vignetting: lens_profile_vignetting, 0.0, 200.0)];
+
+/// The hand-set corrections.
+const OPTICS_HAND: &[Slider] = &[
+    nested!(lens.distortion: lens_distortion, -100.0, 100.0),
+    nested!(lens.vignetting: lens_vignetting, -100.0, 100.0),
+    nested!(lens.vignette_midpoint: lens_vignette_midpoint, 0.0, 100.0),
+];
+
+/// Glow's rows.
+const GLOW: &[Slider] =
+    &[nested!(glow.amount: glow_amount, 0.0, 100.0), nested!(glow.size: glow_size, 0.0, 100.0), nested!(glow.threshold: glow_threshold, 0.0, 100.0)];
+
+/// Lens Blur's rows.
+const LENS_BLUR: &[Slider] = &[
+    nested!(lens_blur.amount: lens_blur_amount, 0.0, 100.0),
+    nested!(lens_blur.transition: lens_blur_transition, 0.0, 100.0),
+    nested!(lens_blur.boost: lens_blur_boost, 0.0, 100.0),
+];
 
 /// The Light section's rows below Auto.
 pub(super) const LIGHT: &[Slider] = &[
@@ -268,7 +344,23 @@ pub(super) const GRADING_TAIL: &[Slider] = &[slider!(grade_blending: blending, 0
 const CALIBRATION: &[Slider] = &[slider!(shadow_tint, -100.0, 100.0)];
 
 /// Every table of plain rows.
-const TABLES: [&[Slider]; 10] = [LIGHT, COLOR_TEMPERATURE, PRESENCE, EFFECTS, VIGNETTE, GRAIN, CURVE_REGIONS, DETAIL, GRADING_TAIL, CALIBRATION];
+const TABLES: [&[Slider]; 15] = [
+    LIGHT,
+    COLOR_TEMPERATURE,
+    PRESENCE,
+    EFFECTS,
+    VIGNETTE,
+    GRAIN,
+    CURVE_REGIONS,
+    DETAIL,
+    GRADING_TAIL,
+    CALIBRATION,
+    LOOK,
+    OPTICS_PROFILE,
+    OPTICS_HAND,
+    GLOW,
+    LENS_BLUR,
+];
 
 /// The label word of the one row that edits the settings field `field` (its serde name, as the automation surface
 /// writes it); `None` for a field no one row edits.
@@ -336,6 +428,10 @@ struct Pass {
     geometry: Option<GeometryPick>,
     targeted: Option<TargetMode>,
     toggled: Option<DevelopSection>,
+    download_lenses: bool,
+    focus_picker: bool,
+    mask: Option<MaskPick>,
+    brush: Option<BrushSettings>,
 }
 
 /// The rows of one pass: the settings they started from, those Reset restores, and what they add up to.
@@ -379,6 +475,83 @@ impl<'p> Rows<'p> {
             self.pass.edit.extend(lift(shown.events, self.base, &|settings: &mut RawDevelopSettings, v: f64| set(settings, v as f32)));
         }
         shift_double
+    }
+
+    /// A check box over a flag of the settings; `set` writes an edit into the settings, and the edit is the pass's.
+    pub(super) fn check(&mut self, ui: &mut Ui, label: &Label, value: bool, enabled: bool, set: impl Fn(&mut RawDevelopSettings, bool)) {
+        let events = Checkbox::new(Bind::given(value)).label(label.clone()).enabled(enabled).show(ui).events;
+        self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, on: bool| set(settings, on)));
+    }
+
+    /// Takes in an edit of the settings a section built itself.
+    pub(super) fn edit(&mut self, events: EditEvents<RawDevelopSettings>) {
+        self.pass.edit.extend(events);
+    }
+
+    /// Asks the workspace for a change of the masks.
+    pub(super) fn ask_mask(&mut self, pick: MaskPick) {
+        self.pass.mask = Some(pick);
+    }
+
+    /// Sets the brush the Masks pane paints with.
+    pub(super) fn set_brush(&mut self, brush: BrushSettings) {
+        self.pass.brush = Some(brush);
+    }
+
+    /// Basic's Profile: the look the picture starts from, and its Amount.
+    fn look(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
+        let entries: Vec<Entry<LookProfile>> = LookProfile::ALL.into_iter().map(|p| Entry::new(p, look_word(words, p).clone())).collect();
+        let events = Select::new(words.profile.clone(), Bind::given(self.base.look.profile), &entries).id_salt("look-profile").show(ui).events;
+        self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, profile: LookProfile| settings.look.profile = profile));
+        if self.base.look.profile != LookProfile::Camera {
+            self.table(ui, words, LOOK);
+        }
+    }
+
+    /// The Optics section: Use Profile Corrections with what the app found for the lens, the profile's amounts, Remove
+    /// Chromatic Aberration, then the hand-set distortion and vignetting.
+    fn optics(&mut self, ui: &mut Ui, words: &RawDevelopWords, status: &LensStatus) {
+        let found = matches!(status, LensStatus::Found(_));
+        let on = self.base.lens.profile_on;
+        self.check(ui, &words.lens_profile_on, on, found || on, |settings, on| settings.lens.profile_on = on);
+        let line: Label = match status {
+            LensStatus::Unknown => words.lens_unknown.clone(),
+            LensStatus::NoLensInfo => words.lens_no_info.clone(),
+            LensStatus::NoDatabase => words.lens_no_database.clone(),
+            LensStatus::Downloading(done) => Label::from(words.lens_downloading.fill(&[("n", done.to_string().as_str())])),
+            LensStatus::Failed(why) => Label::from(words.lens_failed.fill(&[("why", why.as_str())])),
+            LensStatus::NotFound(lens) => Label::from(words.lens_not_found.fill(&[("lens", lens.as_str())])),
+            LensStatus::Found(lens) => Label::from(words.lens_found.fill(&[("lens", lens.as_str())])),
+        };
+        Text::new(line).role(TypeRole::Caption).show(ui);
+        if matches!(status, LensStatus::NoDatabase | LensStatus::Failed(_))
+            && clicked(&Button::new(words.lens_download.clone()).id_salt("lens-download").show(ui))
+        {
+            self.pass.download_lenses = true;
+        }
+        if on && found {
+            self.table(ui, words, OPTICS_PROFILE);
+        }
+        self.check(ui, &words.lens_remove_ca, self.base.lens.remove_ca, true, |settings, on| {
+            settings.lens.remove_ca = on;
+            settings.lens.ca_scale = None;
+        });
+        Text::new(words.lens_manual.clone()).role(TypeRole::Label).show(ui);
+        self.table(ui, words, OPTICS_HAND);
+    }
+
+    /// Glow and Lens Blur, in Effects.
+    fn glow_and_blur(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
+        Text::new(words.glow.clone()).role(TypeRole::Label).show(ui);
+        self.table(ui, words, GLOW);
+        Text::new(words.lens_blur.clone()).role(TypeRole::Label).show(ui);
+        self.table(ui, words, LENS_BLUR);
+        let entries = [Entry::new(BlurFocus::Subject, words.focus_subject.clone()), Entry::new(BlurFocus::Point, words.focus_point.clone())];
+        let events = Select::new(words.focus.clone(), Bind::given(self.base.lens_blur.focus), &entries).id_salt("blur-focus").show(ui).events;
+        self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, focus: BlurFocus| settings.lens_blur.focus = focus));
+        if self.base.lens_blur.focus == BlurFocus::Point && clicked(&Button::new(words.pick_focus.clone()).id_salt("pick-focus").show(ui)) {
+            self.pass.focus_picker = true;
+        }
     }
 
     /// The Edit pane's header: its title, Auto (the tone from the picture) and the black and white toggle.
@@ -572,23 +745,40 @@ impl<'p> Rows<'p> {
         self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, style: VignetteStyle| settings.vignette_style = style));
     }
 
-    /// The White Balance row: As Shot or Custom (Auto reads it off the picture), and the White Balance tool.
-    fn white_balance(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
-        let as_shot = self.base.temperature == 0.0 && self.base.tint == 0.0;
-        let entries = [
-            Entry::new(WhiteShown::AsShot, words.white_as_shot.clone()),
-            Entry::new(WhiteShown::Auto, words.white_auto.clone()),
-            Entry::new(WhiteShown::Custom, words.white_custom.clone()),
-        ];
-        let shown = if as_shot { WhiteShown::AsShot } else { WhiteShown::Custom };
+    /// The White Balance row: As Shot, Auto (read off the picture), the presets for kinds of light when the app knows
+    /// the colour temperature the photo was shot at, or Custom; the White Balance tool; and the colour temperature the
+    /// picture is balanced for, when known.
+    fn white_balance(&mut self, ui: &mut Ui, words: &RawDevelopWords, as_shot: Option<f32>) {
+        let (t, n) = (self.base.temperature, self.base.tint);
+        let as_shot_now = t == 0.0 && n == 0.0;
+        let mut entries = vec![Entry::new(WhiteShown::AsShot, words.white_as_shot.clone()), Entry::new(WhiteShown::Auto, words.white_auto.clone())];
+        if as_shot.is_some() {
+            entries.extend(PRESETS.iter().map(|(preset, _)| Entry::new(WhiteShown::Preset(*preset), preset_word(words, *preset).clone())));
+        }
+        entries.push(Entry::new(WhiteShown::Custom, words.white_custom.clone()));
+        let preset_now = as_shot.and_then(|k| PRESETS.iter().find(|(_, kelvin)| kelvin_shift(k, *kelvin as f32) == (t, n)).map(|(p, _)| *p));
+        let shown = match (as_shot_now, preset_now) {
+            (true, _) => WhiteShown::AsShot,
+            (false, Some(preset)) => WhiteShown::Preset(preset),
+            (false, None) => WhiteShown::Custom,
+        };
         let events = Select::new(words.white_balance.clone(), Bind::given(shown), &entries).show(ui).events;
         match events.value().copied() {
-            Some(WhiteShown::AsShot) if !as_shot => self.pass.white = Some(WhiteBalancePick::AsShot),
+            Some(WhiteShown::AsShot) if !as_shot_now => self.pass.white = Some(WhiteBalancePick::AsShot),
             Some(WhiteShown::Auto) => self.pass.white = Some(WhiteBalancePick::Auto),
+            Some(WhiteShown::Preset(preset)) => {
+                if let Some((_, kelvin)) = PRESETS.iter().find(|(p, _)| *p == preset) {
+                    self.pass.white = Some(WhiteBalancePick::Kelvin(*kelvin));
+                }
+            }
             _ => {}
         }
         if clicked(&Button::new(words.white_picker.clone()).id_salt("white-picker").show(ui)) {
             self.pass.white = Some(WhiteBalancePick::Picker);
+        }
+        if let Some(k) = as_shot {
+            let now = kelvin_of(k, t).to_string();
+            Text::new(Label::from(words.white_kelvin.fill(&[("k", now.as_str())]))).role(TypeRole::Caption).show(ui);
         }
     }
 
@@ -598,11 +788,14 @@ impl<'p> Rows<'p> {
             Entry::new(Demosaic::Ahd, words.demosaic_ahd.clone()),
             Entry::new(Demosaic::Mhc, words.demosaic_mhc.clone()),
             Entry::new(Demosaic::Bilinear, words.demosaic_bilinear.clone()),
+            Entry::new(Demosaic::Denoise, words.demosaic_denoise.clone()),
         ];
         let events = Select::new(words.demosaic.clone(), Bind::given(current), &entries).show(ui).events;
         if let Some(picked) = events.value().copied() {
             self.pass.demosaic = Some(picked);
         }
+        // The preview shows the raw as it was first decoded: a new method applies when it opens.
+        Text::new(words.demosaic_on_open.clone()).role(TypeRole::Caption).show(ui);
     }
 }
 
@@ -659,8 +852,33 @@ fn section_title(words: &RawDevelopWords, which: DevelopSection) -> &Label {
         DevelopSection::Detail => &words.section_detail,
         DevelopSection::ColorMixer => &words.section_color_mixer,
         DevelopSection::ColorGrading => &words.section_color_grading,
+        DevelopSection::Optics => &words.section_optics,
         DevelopSection::Effects => &words.section_effects,
         DevelopSection::Calibration => &words.section_calibration,
+    }
+}
+
+/// A profile's name.
+fn look_word(words: &RawDevelopWords, profile: LookProfile) -> &Label {
+    match profile {
+        LookProfile::Neutral => &words.look_neutral,
+        LookProfile::Vivid => &words.look_vivid,
+        LookProfile::Landscape => &words.look_landscape,
+        LookProfile::Portrait => &words.look_portrait,
+        LookProfile::Monochrome => &words.look_monochrome,
+        _ => &words.look_camera,
+    }
+}
+
+/// A white balance preset's name.
+fn preset_word(words: &RawDevelopWords, preset: WhitePreset) -> &Label {
+    match preset {
+        WhitePreset::Daylight => &words.white_daylight,
+        WhitePreset::Cloudy => &words.white_cloudy,
+        WhitePreset::Shade => &words.white_shade,
+        WhitePreset::Tungsten => &words.white_tungsten,
+        WhitePreset::Fluorescent => &words.white_fluorescent,
+        WhitePreset::Flash => &words.white_flash,
     }
 }
 
@@ -690,6 +908,18 @@ pub struct RawDevelopPanel<'a> {
     /// The sections whose eye is off: the picture goes without them.
     #[prop]
     hidden: Vec<DevelopSection>,
+    /// The colour temperature the photo was shot at, in kelvin, when the app knows it: the presets show.
+    #[prop]
+    as_shot_kelvin: Option<f32>,
+    /// What the app knows of the photo's lens.
+    #[prop]
+    lens_status: LensStatus,
+    /// The mask the Masks pane shows.
+    #[prop]
+    mask_selected: Option<usize>,
+    /// The brush the Masks pane paints with.
+    #[prop]
+    brush: BrushSettings,
 }
 
 /// The panes of the settings column, picked on the rail beside it.
@@ -705,18 +935,31 @@ pub enum RawPane {
     Presets,
     /// The snapshots.
     Snapshots,
+    /// The masks.
+    Masks,
 }
 
 impl<'a> RawDevelopPanel<'a> {
     /// The panel over `settings`.
     pub fn new(settings: Bind<'a, RawDevelopSettings>) -> Self {
-        RawDevelopPanel { settings, demosaic: None, point_selected: None, geometry: None, pane: RawPane::Edit, hidden: Vec::new() }
+        RawDevelopPanel {
+            settings,
+            demosaic: None,
+            point_selected: None,
+            geometry: None,
+            pane: RawPane::Edit,
+            hidden: Vec::new(),
+            as_shot_kelvin: None,
+            lens_status: LensStatus::Unknown,
+            mask_selected: None,
+            brush: BrushSettings::default(),
+        }
     }
 
     /// Draws the sections. A body that runs twice in one pass (the measuring run, then the real one) builds its rows
     /// afresh each run; only the real run sees input, so the edit is the real run's.
     pub fn show(self, ui: &mut Ui) -> RawDevelopPanelOutput {
-        let Self { mut settings, demosaic, point_selected, geometry, pane, hidden } = self;
+        let Self { mut settings, demosaic, point_selected, geometry, pane, hidden, as_shot_kelvin, lens_status, mask_selected, brush } = self;
         let words = Env::of(ui).words::<RawDevelopWords>();
         let defaults = RawDevelopSettings::default();
         let shown = Stack::new().show(ui, |ui, root| {
@@ -729,7 +972,8 @@ impl<'a> RawDevelopPanel<'a> {
                 rows.edit_header(ui, &words);
                 let eye = |section: DevelopSection| hidden.contains(&section);
                 develop_section(ui, &mut rows, &words, DevelopSection::Basic, eye(DevelopSection::Basic), true, |ui, rows| {
-                    rows.white_balance(ui, &words);
+                    rows.look(ui, &words);
+                    rows.white_balance(ui, &words, as_shot_kelvin);
                     rows.table(ui, &words, COLOR_TEMPERATURE);
                     rows.table(ui, &words, LIGHT);
                     rows.table(ui, &words, EFFECTS);
@@ -752,14 +996,21 @@ impl<'a> RawDevelopPanel<'a> {
                 develop_section(ui, &mut rows, &words, DevelopSection::ColorGrading, eye(DevelopSection::ColorGrading), false, |ui, rows| {
                     mixer::color_grading(ui, rows, &words);
                 });
+                develop_section(ui, &mut rows, &words, DevelopSection::Optics, eye(DevelopSection::Optics), false, |ui, rows| {
+                    rows.optics(ui, &words, &lens_status);
+                });
                 develop_section(ui, &mut rows, &words, DevelopSection::Effects, eye(DevelopSection::Effects), false, |ui, rows| {
                     rows.vignette_style(ui, &words);
                     rows.table(ui, &words, VIGNETTE);
                     rows.table(ui, &words, GRAIN);
+                    rows.glow_and_blur(ui, &words);
                 });
                 develop_section(ui, &mut rows, &words, DevelopSection::Calibration, eye(DevelopSection::Calibration), false, |ui, rows| {
                     rows.calibration(ui, &words);
                 });
+            }
+            if pane == RawPane::Masks {
+                masking::pane(ui, &mut rows, &words, mask_selected, brush);
             }
             for event in &rows.pass.edit {
                 settings.reborrow().write(root, event);
@@ -779,6 +1030,10 @@ impl<'a> RawDevelopPanel<'a> {
             geometry: pass.geometry,
             targeted: pass.targeted,
             toggled: pass.toggled,
+            download_lenses: pass.download_lenses,
+            focus_picker: pass.focus_picker,
+            mask: pass.mask,
+            brush: pass.brush,
         }
     }
 }

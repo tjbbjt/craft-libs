@@ -358,5 +358,175 @@ craft_ui::words! {
         primary_green: "rawDevelop.primaryGreen" = "Green";
         /// The blue primary.
         primary_blue: "rawDevelop.primaryBlue" = "Blue";
+        /// Basic's Profile select.
+        profile: "rawDevelop.profile" = "Profile";
+        /// The profile's Amount.
+        look_amount: "rawDevelop.lookAmount" = "Amount";
+        /// The Camera profile: the raw as decoded.
+        look_camera: "rawDevelop.lookCamera" = "Camera";
+        /// The Neutral profile.
+        look_neutral: "rawDevelop.lookNeutral" = "Neutral";
+        /// The Vivid profile.
+        look_vivid: "rawDevelop.lookVivid" = "Vivid";
+        /// The Landscape profile.
+        look_landscape: "rawDevelop.lookLandscape" = "Landscape";
+        /// The Portrait profile.
+        look_portrait: "rawDevelop.lookPortrait" = "Portrait";
+        /// The Monochrome profile.
+        look_monochrome: "rawDevelop.lookMonochrome" = "Monochrome";
+        /// The Daylight white balance preset.
+        white_daylight: "rawDevelop.whiteDaylight" = "Daylight";
+        /// The Cloudy white balance preset.
+        white_cloudy: "rawDevelop.whiteCloudy" = "Cloudy";
+        /// The Shade white balance preset.
+        white_shade: "rawDevelop.whiteShade" = "Shade";
+        /// The Tungsten white balance preset.
+        white_tungsten: "rawDevelop.whiteTungsten" = "Tungsten";
+        /// The Fluorescent white balance preset.
+        white_fluorescent: "rawDevelop.whiteFluorescent" = "Fluorescent";
+        /// The Flash white balance preset.
+        white_flash: "rawDevelop.whiteFlash" = "Flash";
+        /// The colour temperature the picture is balanced for; `{k}` is in kelvin.
+        white_kelvin: template "rawDevelop.whiteKelvin" = "Balanced for about {k} K";
+        /// The Optics section.
+        section_optics: "rawDevelop.sectionOptics" = "Optics";
+        /// Optics' profile check box.
+        lens_profile_on: "rawDevelop.lensProfileOn" = "Use Profile Corrections";
+        /// Optics, when the app looks no lens up.
+        lens_unknown: "rawDevelop.lensUnknown" = "No lens profiles for this picture";
+        /// Optics, for a photo that names no lens.
+        lens_no_info: "rawDevelop.lensNoInfo" = "The photo names no lens";
+        /// Optics, before the lens database is downloaded.
+        lens_no_database: "rawDevelop.lensNoDatabase" = "The lens database isn't downloaded";
+        /// Optics, while the database downloads; `{n}` is the share done.
+        lens_downloading: template "rawDevelop.lensDownloading" = "Downloading the lens database… {n}%";
+        /// Optics, after a failed download; `{why}` says why.
+        lens_failed: template "rawDevelop.lensFailed" = "The lens database couldn't be downloaded: {why}";
+        /// Optics, when the database has no profile for the lens; `{lens}` is its name.
+        lens_not_found: template "rawDevelop.lensNotFound" = "No profile for {lens}";
+        /// Optics, with the profile found; `{lens}` is the lens.
+        lens_found: template "rawDevelop.lensFound" = "Profile: {lens}";
+        /// Optics' download button.
+        lens_download: "rawDevelop.lensDownload" = "Download Lens Database";
+        /// The profile's distortion amount.
+        lens_profile_distortion: "rawDevelop.lensProfileDistortion" = "Distortion";
+        /// The profile's vignetting amount.
+        lens_profile_vignetting: "rawDevelop.lensProfileVignetting" = "Vignetting";
+        /// Optics' chromatic aberration check box.
+        lens_remove_ca: "rawDevelop.lensRemoveCa" = "Remove Chromatic Aberration";
+        /// The heading of Optics' hand-set corrections.
+        lens_manual: "rawDevelop.lensManual" = "Manual";
+        /// The hand-set distortion.
+        lens_distortion: "rawDevelop.lensDistortion" = "Distortion";
+        /// The hand-set vignetting.
+        lens_vignetting: "rawDevelop.lensVignetting" = "Vignetting";
+        /// The hand-set vignetting's midpoint.
+        lens_vignette_midpoint: "rawDevelop.lensVignetteMidpoint" = "Midpoint";
+        /// Glow's heading.
+        glow: "rawDevelop.glow" = "Glow";
+        /// Glow's amount.
+        glow_amount: "rawDevelop.glowAmount" = "Amount";
+        /// Glow's size.
+        glow_size: "rawDevelop.glowSize" = "Size";
+        /// Glow's threshold.
+        glow_threshold: "rawDevelop.glowThreshold" = "Threshold";
+        /// Lens Blur's heading and its history step.
+        lens_blur: "rawDevelop.lensBlur" = "Lens Blur";
+        /// Lens Blur's amount.
+        lens_blur_amount: "rawDevelop.lensBlurAmount" = "Blur Amount";
+        /// Lens Blur's transition.
+        lens_blur_transition: "rawDevelop.lensBlurTransition" = "Transition";
+        /// Lens Blur's highlight boost.
+        lens_blur_boost: "rawDevelop.lensBlurBoost" = "Boost";
+        /// Lens Blur's focus select.
+        focus: "rawDevelop.focus" = "Focus";
+        /// Lens Blur's focus on the subject.
+        focus_subject: "rawDevelop.focusSubject" = "Subject";
+        /// Lens Blur's focus on a point.
+        focus_point: "rawDevelop.focusPoint" = "Point";
+        /// Lens Blur's button that picks the point in focus.
+        pick_focus: "rawDevelop.pickFocus" = "Pick Focus";
+        /// The demosaic that cleans the sensor's noise as it fills in the colours.
+        demosaic_denoise: "rawDevelop.demosaicDenoise" = "Denoise (slower)";
+        /// Under the Demosaic select.
+        demosaic_on_open: "rawDevelop.demosaicOnOpen" = "The preview shows the raw as first decoded; the method applies when it opens.";
+        /// The Masks pane and its rail button.
+        pane_masks: "rawDevelop.paneMasks" = "Masks";
+        /// The heading of the new mask buttons.
+        mask_new: "rawDevelop.maskNew" = "New Mask";
+        /// A subject mask.
+        mask_subject: "rawDevelop.maskSubject" = "Subject";
+        /// A sky mask.
+        mask_sky: "rawDevelop.maskSky" = "Sky";
+        /// A brush mask.
+        mask_brush: "rawDevelop.maskBrush" = "Brush";
+        /// A linear gradient mask.
+        mask_linear: "rawDevelop.maskLinear" = "Linear Gradient";
+        /// A radial gradient mask.
+        mask_radial: "rawDevelop.maskRadial" = "Radial Gradient";
+        /// A luminance range mask.
+        mask_luminance: "rawDevelop.maskLuminance" = "Luminance Range";
+        /// A colour range mask.
+        mask_color: "rawDevelop.maskColor" = "Color Range";
+        /// The Masks pane without masks.
+        mask_none: "rawDevelop.maskNone" = "No masks yet: make one above.";
+        /// The select of the masks.
+        masks_list: "rawDevelop.masksList" = "Mask";
+        /// A mask's name in the list; `{kind}` its kind, `{n}` its number.
+        mask_numbered: template "rawDevelop.maskNumbered" = "{kind} {n}";
+        /// Deletes the picked mask.
+        mask_delete: "rawDevelop.maskDelete" = "Delete Mask";
+        /// The picked mask's eye.
+        mask_visible: "rawDevelop.maskVisible" = "Show Its Change";
+        /// Inverts the picked mask.
+        mask_invert: "rawDevelop.maskInvert" = "Invert";
+        /// How much of the mask's change applies.
+        mask_amount: "rawDevelop.maskAmount" = "Amount";
+        /// The heading of the mask's change.
+        mask_change: "rawDevelop.maskChange" = "Change";
+        /// A mask's sharpness.
+        mask_sharpness: "rawDevelop.maskSharpness" = "Sharpness";
+        /// A mask's noise reduction.
+        mask_noise: "rawDevelop.maskNoise" = "Noise Reduction";
+        /// Under a subject or sky mask.
+        mask_found_by_app: "rawDevelop.maskFoundByApp" = "Found in the picture by PhotoCraft.";
+        /// The tool that draws a gradient.
+        mask_draw: "rawDevelop.maskDraw" = "Draw on Picture";
+        /// A radial gradient's soft edge.
+        mask_feather: "rawDevelop.maskFeather" = "Feather";
+        /// The brush tool.
+        mask_paint: "rawDevelop.maskPaint" = "Paint on Picture";
+        /// Under a brush mask that is full.
+        mask_brush_full: "rawDevelop.maskBrushFull" = "This brush holds all the dabs it can.";
+        /// A luminance range's darkest.
+        mask_low: "rawDevelop.maskLow" = "Darkest";
+        /// A luminance range's lightest.
+        mask_high: "rawDevelop.maskHigh" = "Lightest";
+        /// How far a luminance range fades.
+        mask_range_feather: "rawDevelop.maskRangeFeather" = "Smoothness";
+        /// The tool that adds colours to a colour range.
+        mask_pick_color: "rawDevelop.maskPickColor" = "Pick Colors on Picture";
+        /// How many colours a colour range has; `{n}` the count.
+        mask_colors: template "rawDevelop.maskColors" = "{n} colors picked";
+        /// How unlike a picked colour a colour may be.
+        mask_color_range: "rawDevelop.maskColorRange" = "Refine";
+        /// The history step of a change of the masks.
+        mask_step: "rawDevelop.maskStep" = "Masks";
+        /// The brush's size.
+        brush_size: "rawDevelop.brushSize" = "Size";
+        /// The brush's soft edge.
+        brush_feather: "rawDevelop.brushFeather" = "Feather";
+        /// The brush's flow.
+        brush_flow: "rawDevelop.brushFlow" = "Flow";
+        /// The brush takes away.
+        brush_erase: "rawDevelop.brushErase" = "Erase";
+        /// Shows every raw in a grid.
+        grid_view: "rawDevelop.gridView" = "Grid";
+        /// Goes back from the grid to the picture.
+        filmstrip_view: "rawDevelop.filmstripView" = "Filmstrip";
+        /// Merges the picked raws into one picture of wider light.
+        merge_hdr: "rawDevelop.mergeHdr" = "Merge to HDR";
+        /// Merges the picked raws into one wider picture.
+        merge_panorama: "rawDevelop.mergePanorama" = "Merge to Panorama";
     }
 }

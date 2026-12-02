@@ -282,6 +282,7 @@ pub struct RawFilmstrip<'a> {
     items: &'a [RawFilmItem],
     current: Bind<'a, usize>,
     horizontal: bool,
+    grid: bool,
     picks: Option<&'a mut FilmPicks>,
     filter: RatingFilter,
 }
@@ -289,12 +290,20 @@ pub struct RawFilmstrip<'a> {
 impl<'a> RawFilmstrip<'a> {
     /// The filmstrip over `items` with `current` picked.
     pub fn new(items: &'a [RawFilmItem], current: Bind<'a, usize>) -> Self {
-        Self { items, current, horizontal: false, picks: None, filter: RatingFilter::All }
+        Self { items, current, horizontal: false, grid: false, picks: None, filter: RatingFilter::All }
     }
 
     /// One row of tiles, as tall as the space given, instead of a column.
     pub fn horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
+        self
+    }
+
+    /// The tiles wrapped in rows down the space given, larger, scrolling up and down: the grid view. The picks and the
+    /// filter work as in the row.
+    pub fn grid(mut self, grid: bool) -> Self {
+        self.grid = grid;
+        self.horizontal |= grid;
         self
     }
 
@@ -363,7 +372,7 @@ impl<'a> RawFilmstrip<'a> {
     /// dot on it, the picked ones filled and the current one framed. Each tile is a selectable control named by its
     /// raw, selected while picked.
     fn show_row(self, ui: &mut Ui) -> Response {
-        let Self { items, mut current, picks, filter, .. } = self;
+        let Self { items, mut current, picks, filter, grid, .. } = self;
         let mut own = FilmPicks::default();
         let picks = picks.unwrap_or(&mut own);
         let words = Env::of(ui).words::<RawDevelopWords>();
@@ -378,7 +387,8 @@ impl<'a> RawFilmstrip<'a> {
             // and here they hid the names).
             let scroll = &ui.spacing().scroll;
             let bar = scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
-            let height = (ui.available_height() - bar).max(name_height * 4.0);
+            // In the grid every tile is as tall as eleven lines of names; in the row, as tall as the row.
+            let height = if grid { name_height * 11.0 } else { (ui.available_height() - bar).max(name_height * 4.0) };
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
             // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
             // the first pass), so a long set's shown tile is never left off the row's end.
@@ -390,8 +400,20 @@ impl<'a> RawFilmstrip<'a> {
             });
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
             ui.style_mut().always_scroll_the_only_direction = true;
-            egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").auto_shrink([false, false]).show(ui, |ui| {
-                ui.horizontal(|ui| {
+            let area = if grid {
+                egui::ScrollArea::vertical().id_salt("raw-filmstrip-grid")
+            } else {
+                egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row")
+            };
+            area.auto_shrink([false, false]).show(ui, |ui| {
+                let lay = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
+                    if grid {
+                        ui.horizontal_wrapped(add);
+                    } else {
+                        ui.horizontal(add);
+                    }
+                };
+                lay(ui, &mut |ui: &mut Ui| {
                     for (index, item) in items.iter().enumerate().filter(|(index, item)| filter.keeps(item.rating) || *index == at) {
                         let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);
                         let size = egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad);
