@@ -179,7 +179,8 @@ mod tests {
 
     #[test]
     fn bad_fields_are_named() {
-        let cases: Vec<(&str, Box<dyn Fn(&mut DenoiserManifest)>)> = vec![
+        type Edit = Box<dyn Fn(&mut DenoiserManifest)>;
+        let cases: Vec<(&str, Edit)> = vec![
             ("id", Box::new(|m| m.id = "../evil".into())),
             ("id", Box::new(|m| m.id = String::new())),
             ("name", Box::new(|m| m.name = "x\u{7}".into())),

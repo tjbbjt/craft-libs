@@ -16,18 +16,18 @@ mod commands;
 pub(crate) mod controls;
 mod crop;
 pub(crate) mod filmstrip;
-mod gray_mix;
+pub(crate) mod gray_mix;
 mod masking;
 mod mixer;
 mod presets;
 mod preview;
 pub(crate) mod scopes;
-mod sections;
+pub(crate) mod sections;
 mod source;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
-mod targeted;
-mod white_balance;
+pub(crate) mod targeted;
+pub(crate) mod white_balance;
 mod words;
 
 use std::cell::RefCell;

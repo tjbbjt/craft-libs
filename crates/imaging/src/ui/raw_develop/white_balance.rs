@@ -154,7 +154,7 @@ pub(super) fn kelvin_of(as_shot: f32, temperature: f32) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use craft_ui::testing::trial;
 

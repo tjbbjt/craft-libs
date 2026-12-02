@@ -52,6 +52,10 @@ pub fn manifest() -> DenoiserManifest {
     }
 }
 
+/// A filter stage for [`Builtin::run_with`]: the four stabilised planes, their side and the noise at mid-grey, to the
+/// cleaned planes.
+pub type PlaneFilter<'a> = dyn Fn(&[Vec<f32>], usize, f32) -> Result<Vec<Vec<f32>>, Error> + 'a;
+
 /// The built-in denoiser as a tile runner.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Builtin {
@@ -77,7 +81,7 @@ impl Builtin {
     /// side, and the photo's noise at mid-grey (which sets how strongly to clean, see [`Tuning::strength`]), and returns
     /// the cleaned planes. Everything else (measuring the noise, stabilising and its inverse, demosaicing) is shared, so
     /// a filter that is the same computation on another device gives the same picture.
-    pub fn run_with(&self, input: &[f32], filter: &dyn Fn(&[Vec<f32>], usize, f32) -> Result<Vec<Vec<f32>>, Error>) -> Result<Vec<f32>, Error> {
+    pub fn run_with(&self, input: &[f32], filter: &PlaneFilter<'_>) -> Result<Vec<f32>, Error> {
         let t = side_of(input.len()).ok_or_else(|| Error::Input("the tile is not four square planes".into()))?;
         let clean: Vec<f32> = input.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
         let n = t * t;

@@ -156,7 +156,7 @@ pub(super) fn moved(start: &RawDevelopSettings, mode: TargetMode, shares: &[f32;
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use craft_ui::testing::trial;
 

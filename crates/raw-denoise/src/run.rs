@@ -134,7 +134,9 @@ pub fn denoise_bayer(
     // Blending (sequential: the tiles add into one picture, in tile order so the result does not depend on timing) of
     // the previous group runs while the next group is on the model, so neither the card nor the cores wait for it.
     type Tile = (usize, usize, bool, bool, bool, bool);
-    let compute = |chunk: &[Tile]| -> Vec<Result<Vec<f32>, Error>> {
+    // Each tile's developed pixels, or why it failed.
+    type Outs = Vec<Result<Vec<f32>, Error>>;
+    let compute = |chunk: &[Tile]| -> Outs {
         chunk
             .par_iter()
             .map(|&(x0, y0, bx, ax, by, ay)| {
@@ -163,7 +165,7 @@ pub fn denoise_bayer(
             })
             .collect()
     };
-    let mut blend = |chunk: &[Tile], outs: Vec<Result<Vec<f32>, Error>>| -> Result<(), Error> {
+    let mut blend = |chunk: &[Tile], outs: Outs| -> Result<(), Error> {
         for (&(x0, y0, bx, ax, by, ay), r) in chunk.iter().zip(outs) {
             blend_tile(&r?, &mut acc, &mut wsum, (width, height), (nx, ny), layout, (x0, y0), p, (bx, ax, by, ay));
             done += 1;
@@ -173,7 +175,7 @@ pub fn denoise_bayer(
         }
         Ok(())
     };
-    let mut previous: Option<(&[Tile], Vec<Result<Vec<f32>, Error>>)> = None;
+    let mut previous: Option<(&[Tile], Outs)> = None;
     for chunk in tiles.chunks(group) {
         if ctl.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             return Err(Error::Cancelled);
