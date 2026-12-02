@@ -70,6 +70,18 @@ craft_ui::words! {
         sync_settings: "rawDevelop.syncSettings" = "Sync Settings";
         /// The footer's Select All button: every raw of the filmstrip picked.
         select_all: "rawDevelop.selectAll" = "Select All";
+        /// The Presets section's title.
+        section_presets: "rawDevelop.sectionPresets" = "Presets";
+        /// The name field of a new preset.
+        preset_name: "rawDevelop.presetName" = "Preset Name";
+        /// The button that keeps the settings shown as a preset.
+        save_preset: "rawDevelop.savePreset" = "Save Preset";
+        /// A preset's delete button.
+        delete_preset: "rawDevelop.deletePreset" = "Delete";
+        /// The description of a preset's delete button.
+        delete_preset_of: template "rawDevelop.deletePresetOf" = "Delete the preset {name}";
+        /// The history step of applying a preset.
+        apply_preset: "rawDevelop.applyPreset" = "Apply Preset";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.

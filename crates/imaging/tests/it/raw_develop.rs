@@ -12,7 +12,8 @@ use craft_host::target::ShellInfo;
 use craft_imaging::raw::{Demosaic, RawDevelopSettings};
 use craft_imaging::scopes::ClippingMask;
 use craft_imaging::ui::raw_develop::{
-    RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreviewRequest, RawStandIn, RawTarget,
+    RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreset, RawPreviewRequest, RawStandIn,
+    RawTarget,
 };
 use craft_imaging::ui::scopes::{ScopeFrame, ScopeReadout};
 use craft_imaging::ui::wide_angle::PreviewDone;
@@ -595,6 +596,52 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     fixture.idle(4);
     let moved = exposure(&host);
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
+}
+
+/// A preset's button applies its settings as one step; Save Preset keeps the settings shown under a name and reports
+/// it for the app to keep; a preset's Delete forgets it and reports that too.
+#[test]
+fn presets_apply_save_and_delete() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let open = RawDevelopOpen::new("IMG_0001.CR3", PixelSize::new(IMAGE[0], IMAGE[1]), RawTarget::OpenRaw, RawDevelopSettings::default())
+        .demosaic(Demosaic::Ahd);
+    let bright: RawDevelopSettings = serde_json::from_value(serde_json::json!({ "exposure": 1.0 })).expect("settings");
+    let mut workspace = RawDevelopWorkspace::new(open);
+    workspace.set_presets(vec![RawPreset::new("Bright", bright.clone())]);
+    host.borrow_mut().open(HostedWorkspace::new(workspace, Source::new()));
+    fixture.idle(10);
+    let section = fixture.by_label("Presets").expect("the Presets section");
+    fixture.click(&section).idle(4);
+    let apply = fixture.by_label("Bright").expect("the preset's button");
+    fixture.click(&apply).idle(4);
+    assert_eq!(exposure(&host), 1.0, "the preset's settings are applied");
+    fixture.key(Key::Z, Modifiers::COMMAND).idle(4);
+    assert_eq!(exposure(&host), 0.0, "in one step");
+    let _ = events(&host);
+
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    host.borrow_mut()
+        .get_mut::<Hosted>()
+        .expect("open")
+        .workspace_mut()
+        .set_json_field(fixture.ctx(), probe, "savePreset", serde_json::json!("Plain"))
+        .expect("savePreset");
+    fixture.idle(4);
+    let saved = events(&host).into_iter().find_map(|event| match event {
+        RawDevelopEvent::SavePreset { name, settings } => Some((name, *settings)),
+        _ => None,
+    });
+    assert_eq!(saved, Some(("Plain".to_owned(), RawDevelopSettings::default())), "Save Preset reports the settings shown");
+
+    let delete = fixture.by_label("Delete").expect("the first preset's Delete");
+    fixture.click(&delete).idle(4);
+    let deleted = events(&host).into_iter().any(|event| event == RawDevelopEvent::DeletePreset { name: "Bright".to_owned() });
+    assert!(deleted, "Delete reports the preset it forgot");
+    let names: Vec<String> =
+        host.borrow_mut().get_mut::<Hosted>().map(|hosted| hosted.workspace().presets().iter().map(|p| p.name.clone()).collect()).unwrap_or_default();
+    assert_eq!(names, vec!["Plain".to_owned()], "the list keeps the saved preset and drops the deleted one");
 }
 
 /// The buttons that copy, paste and sync settings across several raws sit beside the filmstrip: the footer, and with

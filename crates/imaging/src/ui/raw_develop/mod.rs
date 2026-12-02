@@ -16,6 +16,7 @@ mod commands;
 pub(crate) mod controls;
 pub(crate) mod filmstrip;
 mod mixer;
+mod presets;
 mod preview;
 pub(crate) mod scopes;
 mod source;
@@ -56,6 +57,7 @@ use egui::{Context, Id, Ui};
 pub use commands::RawDevelopCommands;
 pub use controls::{RawDevelopPanel, RawDevelopPanelOutput, WhiteBalancePick};
 pub use filmstrip::{FilmPicks, RawFilmItem, RawFilmstrip};
+pub use presets::RawPreset;
 pub use scopes::{RawFloatingScope, RawScopeStrip, RawScopeStripOutput};
 pub use source::{RawDevelopSource, RawPreviewRequest};
 pub use words::RawDevelopWords;
@@ -191,6 +193,18 @@ pub enum RawDevelopEvent {
         /// Their settings from now on.
         settings: Box<RawDevelopSettings>,
     },
+    /// Save Preset: the app keeps `settings` as the preset `name`, in place of one of that name.
+    SavePreset {
+        /// The preset's name.
+        name: String,
+        /// Its settings.
+        settings: Box<RawDevelopSettings>,
+    },
+    /// A preset's Delete: the app forgets the preset `name`.
+    DeletePreset {
+        /// The preset's name.
+        name: String,
+    },
 }
 
 /// How the workspace finished.
@@ -276,6 +290,8 @@ enum Action {
     Show(usize),
     /// Copy, Paste or Sync Settings, or Select All, by its key.
     Settings(Footer),
+    /// A preset applied, saved or deleted.
+    Preset(presets::PresetPick),
     /// An undo or redo.
     Step(Step),
 }
@@ -326,6 +342,9 @@ pub struct RawDevelopWorkspace {
     white_unread: bool,
     /// The settings Copy Settings kept, for Paste Settings.
     copied: Option<RawDevelopSettings>,
+    /// The presets the app keeps, and the name being typed for a new one.
+    presets: Vec<RawPreset>,
+    preset_draft: String,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -366,6 +385,8 @@ impl RawDevelopWorkspace {
             status: None,
             white_unread: false,
             copied: None,
+            presets: Vec::new(),
+            preset_draft: String::new(),
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -395,6 +416,17 @@ impl RawDevelopWorkspace {
         self.picks.keep(current);
         self.stand_in = None;
         self.diagnostic = None;
+    }
+
+    /// The presets listed in the Presets section, from the app. Saving or deleting one changes the list at once and
+    /// reports [`RawDevelopEvent::SavePreset`] or [`RawDevelopEvent::DeletePreset`] for the app to keep.
+    pub fn set_presets(&mut self, presets: Vec<RawPreset>) {
+        self.presets = presets;
+    }
+
+    /// The presets listed.
+    pub fn presets(&self) -> &[RawPreset] {
+        &self.presets
     }
 
     /// Shows `stand_in` in place of the preview, or the preview again with `None`. While a stand-in
@@ -581,6 +613,35 @@ impl RawDevelopWorkspace {
         (!to.is_empty()).then(|| RawDevelopEvent::Sync { to, settings: Box::new(settings.clone()) })
     }
 
+    /// A preset applied (as a step named `name`), saved under its name in place of one of that name (names match
+    /// ignoring case, as the app's preset files do), or deleted;
+    /// saving and deleting are queued for the app to keep. False for a preset that isn't listed.
+    fn preset_action(&mut self, pick: presets::PresetPick, name: Arc<str>) -> bool {
+        match pick {
+            presets::PresetPick::Apply(index) => {
+                let Some(preset) = self.presets.get(index).cloned() else { return false };
+                self.apply(preset.settings, name);
+            }
+            presets::PresetPick::Save(named) => {
+                let preset = RawPreset::new(named.clone(), self.settings.clone());
+                match self.presets.iter_mut().find(|p| p.name.to_lowercase() == named.to_lowercase()) {
+                    Some(kept) => *kept = preset,
+                    None => self.presets.push(preset),
+                }
+                self.preset_draft.clear();
+                self.queued.push(RawDevelopEvent::SavePreset { name: named, settings: Box::new(self.settings.clone()) });
+            }
+            presets::PresetPick::Delete(index) => {
+                if index >= self.presets.len() {
+                    return false;
+                }
+                let gone = self.presets.remove(index);
+                self.queued.push(RawDevelopEvent::DeletePreset { name: gone.name });
+            }
+        }
+        true
+    }
+
     /// Copy, Paste or Sync Settings, or Select All (`which`; other buttons do nothing here). Paste is one step on the
     /// shown raw named `paste`, and goes to the other picked raws too. False when there was nothing to do: no
     /// settings copied to paste, or no other raw picked to sync.
@@ -629,6 +690,23 @@ impl RawDevelopWorkspace {
             _ => return Err(FieldRefusal::Rejects(value).message(field)),
         };
         if read { Ok(()) } else { Err(format!("{field}: {unreadable}")) }
+    }
+
+    /// The automation's `applyPreset`, `savePreset` and `deletePreset`, each with a preset's name, as the Presets
+    /// section's buttons (applying a step named `name`): refused for a name that isn't listed, or an empty one to save.
+    fn preset_field(&mut self, field: &str, value: &serde_json::Value, name: Arc<str>) -> Result<(), String> {
+        let Some(named) = value.as_str().map(str::trim).filter(|n| !n.is_empty()) else {
+            return Err(FieldRefusal::Rejects(value).message(field));
+        };
+        let index = self.presets.iter().position(|p| p.name.to_lowercase() == named.to_lowercase());
+        let pick = match (field, index) {
+            ("savePreset", _) => presets::PresetPick::Save(named.to_owned()),
+            ("applyPreset", Some(index)) => presets::PresetPick::Apply(index),
+            ("deletePreset", Some(index)) => presets::PresetPick::Delete(index),
+            _ => return Err(FieldRefusal::Rejects(value).message(field)),
+        };
+        self.preset_action(pick, name);
+        Ok(())
     }
 
     /// The automation's `copySettings`, `pasteSettings` and `syncSettings` (`true`), as their buttons, Paste a step
@@ -791,6 +869,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 .show(ui)
                         });
                         actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
+                    }
+                    if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
+                        actions.borrow_mut().push(Action::Preset(pick));
                     }
                     let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
                     if let Some(demosaic) = demosaic {
@@ -1068,6 +1149,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::Settings(which) => {
                     self.settings_action(which, Arc::from(words.paste_settings.as_str()));
                 }
+                Action::Preset(pick) => {
+                    self.preset_action(pick, Arc::from(words.apply_preset.as_str()));
+                }
                 Action::Step(_) => {}
             }
         }
@@ -1103,6 +1187,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         if let serde_json::Value::Object(map) = &mut fields {
             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
             map.insert("copied".to_owned(), serde_json::Value::Bool(self.copied.is_some()));
+            map.insert("presets".to_owned(), self.presets.iter().map(|p| serde_json::Value::from(p.name.as_str())).collect());
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
@@ -1132,6 +1217,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             }
             "whiteBalance" => self.white_field(source, field, &value, Arc::from(words.white_balance.as_str()), words.white_unreadable.as_str()),
             "copySettings" | "pasteSettings" | "syncSettings" => self.settings_field(field, &value, Arc::from(words.paste_settings.as_str())),
+            "applyPreset" | "savePreset" | "deletePreset" => self.preset_field(field, &value, Arc::from(words.apply_preset.as_str())),
             "undo" | "redo" => {
                 if flag(field, &value)? {
                     let step = if field == "undo" { Step::Undo } else { Step::Redo };
