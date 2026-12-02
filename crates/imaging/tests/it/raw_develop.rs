@@ -441,9 +441,11 @@ fn a_stand_in_shows_in_place_of_the_preview_until_the_raw_itself_does() {
     show(&host, &mut fixture, 1);
     assert!(fixture.by_label(label).is_none(), "showing the raw puts the stand-in away");
     let at = slider(&fixture, "Exposure").rect;
+    // Past the double-click time: a second click where the first one was would reset Exposure, not set it.
+    fixture.advance(1.0).idle(2);
     nudge(&mut fixture, "Exposure");
     let after = exposure(&host);
-    assert!(after != before, "and the settings can change again: Exposure {after} after a click on {at:?} in {:?}", fixture.ctx().screen_rect());
+    assert!(after != before, "and the settings can change again: Exposure {after} after a click on {at:?} in {:?}", fixture.ctx().content_rect());
 }
 
 #[trial]
