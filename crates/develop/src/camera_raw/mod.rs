@@ -2,6 +2,8 @@
 //!
 //! Stages, in order (each skipped when its controls are neutral, so defaults are an identity):
 //!
+//! 0. **Optics** ([`optics`]): the lens profile's distortion, chromatic aberration and vignetting undone, and the
+//!    hand-set distortion and vignetting.
 //! 1. **White balance and exposure** in linear light (the document's values decoded with the sRGB
 //!    curve as a perceptual working encoding; encoding is undone exactly at the end).
 //! 2. **Dehaze**: K. He, J. Sun, X. Tang, *Single Image Haze Removal Using Dark Channel Prior*,
@@ -23,8 +25,11 @@
 //!    luminance) with Blending and Balance.
 //! 8. **Detail**: sharpening on luminance (unsharp mask with Detail as halo control and Masking as
 //!    an edge mask) and noise reduction (luminance by guided filter, colour by chroma blur).
-//! 9. **Effects**: post-crop vignette (amount, midpoint, roundness, feather, highlights,
-//!    style) and grain (amount, size, roughness; position-hashed, deterministic).
+//! 9. **Effects**: Lens Blur and Glow (`effects`), post-crop vignette (amount, midpoint, roundness, feather,
+//!    highlights, style) and grain (amount, size, roughness; position-hashed, deterministic).
+//! 10. **Masks** ([`masks`]): each mask's own change, developed over the picture and mixed in by its selection.
+//!
+//! The profile (`looks`) lays its look over the picture right after white balance and calibration.
 
 #![allow(clippy::needless_range_loop)] // index loops mirror the maths (pixels × channels)
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
@@ -34,9 +39,11 @@ mod types;
 mod util;
 
 pub use types::{
-    GradeWheel as Wheel, MAX_CURVE_POINTS, MAX_POINT_COLORS, PointColorSample, RawDevelopSettings as CameraRaw, VignetteStyle as StoredVignetteStyle,
-    validate_curve,
+    BlurFocus, BrushDab, Glow, GradeWheel as Wheel, LensBlur, LensCorrection, LensProfile, LocalAdjust, LocalMask, Look, LookProfile, MAX_BRUSH_DABS,
+    MAX_CURVE_POINTS, MAX_MASKS, MAX_POINT_COLORS, MAX_RANGE_COLORS, MaskShape, PointColorSample, RawDevelopSettings as CameraRaw,
+    VignetteStyle as StoredVignetteStyle, validate_curve,
 };
+pub use views::DevelopView;
 
 // PLAN: `develop`, `per_pixel` and `white_black_points` now take `&DevelopInputs`; their callers outside this set's files need it:
 // crates/gpu/tests/it/camera_raw.rs and examples/bench_camera_raw.rs (spatial(p) is a free function now), dialogs-w51's
@@ -63,9 +70,14 @@ impl Default for DevelopInputs {
 
 use util::{hash01, linear_to_srgb, par_rows, srgb_to_linear};
 
+mod effects;
 pub mod local_tone;
+mod looks;
+pub mod masks;
+pub mod optics;
 mod per_pixel;
 pub mod spatial;
+pub mod views;
 mod whites_blacks;
 
 pub use local_tone::{LocalTone, ToneKind, TonePass};
@@ -556,10 +568,150 @@ pub fn white_balance_gains(temperature: f32, tint: f32) -> [f32; 3] {
     [1.0 + 0.35 * t, 1.0 - 0.25 * tn, 1.0 - 0.35 * t]
 }
 
-/// Runs the Camera Raw pipeline on straight RGBA pixels (`w × h`, display-encoded RGB).
+/// Where a buffer lies in the whole picture: its top left corner and the whole picture's size, in the buffer's own
+/// pixels (a part developed at full size lies inside a larger picture; the stand-in is a whole picture of its own
+/// size). Optics, the masks and the effects measure from the whole picture, so every part agrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    /// The buffer's left edge in the whole picture.
+    pub x: f64,
+    /// Its top edge.
+    pub y: f64,
+    /// The whole picture's width.
+    pub width: f64,
+    /// Its height.
+    pub height: f64,
+}
+
+impl Area {
+    /// A buffer that is the whole picture, `w × h`.
+    pub fn whole(w: usize, h: usize) -> Self {
+        Self { x: 0.0, y: 0.0, width: w as f64, height: h as f64 }
+    }
+
+    /// The part at `x`, `y` of a `width × height` picture.
+    pub fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self { x, y, width: width.max(1.0), height: height.max(1.0) }
+    }
+
+    /// Whether a `w × h` buffer at this area is the whole picture.
+    pub fn is_whole(&self, w: usize, h: usize) -> bool {
+        self.x == 0.0 && self.y == 0.0 && (self.width - w as f64).abs() < 0.5 && (self.height - h as f64).abs() < 0.5
+    }
+
+    /// The whole picture's long edge.
+    pub fn long(&self) -> f64 {
+        self.width.max(self.height)
+    }
+}
+
+/// A selection the app finds in the picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum AiMask {
+    /// The subject.
+    Subject,
+    /// The sky.
+    Sky,
+}
+
+/// A selection over the whole picture, 0 … 1, at its own resolution.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaskPlane {
+    /// The values, row by row.
+    pub values: Vec<f32>,
+    /// Its width.
+    pub width: usize,
+    /// Its height.
+    pub height: usize,
+}
+
+impl MaskPlane {
+    /// A plane of `values`, `width × height`; `None` when they don't fill it.
+    pub fn new(values: Vec<f32>, width: usize, height: usize) -> Option<Self> {
+        (width > 0 && height > 0 && values.len() == width * height).then_some(Self { values, width, height })
+    }
+
+    /// The value at `fx`, `fy` (fractions of the picture's width and height), bilinear.
+    pub fn at(&self, fx: f64, fy: f64) -> f32 {
+        let x = (fx * self.width as f64 - 0.5).clamp(0.0, (self.width - 1) as f64) as f32;
+        let y = (fy * self.height as f64 - 0.5).clamp(0.0, (self.height - 1) as f64) as f32;
+        util::bilinear(&self.values, self.width, self.height, 1, 0, x, y).clamp(0.0, 1.0)
+    }
+}
+
+/// What the app finds in the picture for the masks and Lens Blur: the subject and the sky.
+pub trait PictureMasks: Sync {
+    /// The selection `kind` over the whole picture; `None` when the app found none.
+    fn mask(&self, kind: AiMask) -> Option<MaskPlane>;
+}
+
+/// An app that finds nothing: subject and sky masks select nothing, and Lens Blur keeps the centre sharp.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NoPictureMasks;
+
+impl PictureMasks for NoPictureMasks {
+    fn mask(&self, _: AiMask) -> Option<MaskPlane> {
+        None
+    }
+}
+
+/// One develop's job besides the settings: its inputs, whether values above 1 are kept (`float`), what the app finds
+/// in the picture, and where the buffer lies in it.
+#[derive(Clone, Copy)]
+pub struct DevelopJob<'a> {
+    /// The scale, grain seed and encoding.
+    pub inputs: DevelopInputs,
+    /// Values above 1 are kept (32-bit documents).
+    pub float: bool,
+    /// The subject and sky.
+    pub masks: &'a dyn PictureMasks,
+    /// Where the buffer lies.
+    pub area: Area,
+}
+
+impl DevelopJob<'static> {
+    /// A job over a whole picture `w × h`, finding nothing in it.
+    pub fn whole(inputs: DevelopInputs, float: bool, w: usize, h: usize) -> Self {
+        DevelopJob { inputs, float, masks: &NoPictureMasks, area: Area::whole(w, h) }
+    }
+}
+
+/// Whether Optics, the profile, Glow, Lens Blur and the masks all leave the picture as it is.
+pub(crate) fn extras_neutral(p: &CameraRaw) -> bool {
+    p.lens.is_neutral() && p.look.is_neutral() && p.glow.amount <= 0.0 && p.lens_blur.amount <= 0.0 && !p.masks.iter().any(LocalMask::is_active)
+}
+
+/// Runs the Camera Raw pipeline on straight RGBA pixels (`w × h`, display-encoded RGB), a whole picture.
 /// `float` keeps values above 1 (32-bit documents). `inputs` are the job's scale, grain seed and encoding.
 pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &DevelopInputs, float: bool) {
+    develop_in(px, w, h, p, &DevelopJob::whole(*inputs, float, w, h));
+}
+
+/// [`develop`] for a job: the part of a picture `job.area` says, with what the app finds in it. Optics applies only
+/// to a whole picture here; a part developed at full size has its lens undone by the app first ([`optics::correct`]),
+/// which reads past the part's edges.
+pub fn develop_in(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, job: &DevelopJob<'_>) {
     if px.is_empty() || p.is_identity() {
+        return;
+    }
+    let enc = Encoding::of(job.inputs.encoding_gamma);
+    // 0. Optics: the lens's own doing, undone first.
+    if !p.lens.is_neutral() && job.area.is_whole(w, h) {
+        optics::apply(px, w, h, &p.lens, enc);
+    }
+    let ranges = p.masks.iter().any(|m| m.is_active() && matches!(m.shape, MaskShape::Luminance { .. } | MaskShape::Color { .. }));
+    let before = ranges.then(|| px.to_vec());
+    core(px, w, h, p, job);
+    if p.masks.iter().any(LocalMask::is_active) {
+        masks::apply(px, w, h, p, job, before.as_deref());
+    }
+}
+
+/// The pipeline's stages 1 to 9 over `px`.
+fn core(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, job: &DevelopJob<'_>) {
+    let (inputs, float) = (&job.inputs, job.float);
+    if px.is_empty() {
         return;
     }
     // 1. White balance + exposure in linear light.
@@ -587,6 +739,10 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &
                 }
             }
         });
+    }
+    // 1c. The profile.
+    if !p.look.is_neutral() {
+        looks::apply(px, w, &p.look);
     }
     // 2. Dehaze.
     if let Some(d) = Dehaze::new(p, w, h) {
@@ -722,7 +878,14 @@ pub fn develop(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, inputs: &
     if let Some(d) = Detail::new(p, inputs) {
         detail(px, w, h, &d);
     }
-    // 9. Effects.
+    // 9. Effects: Lens Blur and Glow, then the vignette and grain.
+    if p.lens_blur.amount > 0.0 {
+        let focus = job.masks.mask(AiMask::Subject);
+        effects::lens_blur(px, w, h, &p.lens_blur, Encoding::of(inputs.encoding_gamma), job.area, focus.as_ref());
+    }
+    if p.glow.amount > 0.0 {
+        effects::glow(px, w, h, &p.glow, Encoding::of(inputs.encoding_gamma), job.area);
+    }
     if p.vignette_amount != 0.0 {
         vignette(px, w, h, p);
     }

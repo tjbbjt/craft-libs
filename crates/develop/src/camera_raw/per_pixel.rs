@@ -245,6 +245,10 @@ pub fn per_pixel(p: &CameraRaw, inputs: &DevelopInputs, w: usize, h: usize, floa
     if !calibration_neutral(p) || p.convert_to_grayscale || !p.point_colors.iter().all(super::PointColorSample::is_neutral) || noise_extras {
         return None;
     }
+    // Optics, the profile, Glow, Lens Blur and the masks have no GPU stage either.
+    if !super::extras_neutral(p) {
+        return None;
+    }
     // The develop leaves frames under 2 pixels on a side alone.
     let local_tone = if w >= 2 && h >= 2 { LocalTone::new(p.shadows, p.highlights) } else { None };
     // At 2 pixels on the short side the GPU pass's pyramid has one level, so the CPU develops it.
