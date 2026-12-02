@@ -90,8 +90,9 @@ pub(crate) fn least_squares<const N: usize>(samples: &[([f64; N], f64)]) -> Opti
         for row in 0..N {
             if row != col {
                 let f = a[row][col] / a[col][col];
-                for k in col..N {
-                    a[row][k] -= f * a[col][k];
+                let pivot_row = a[col];
+                for (v, p) in a[row].iter_mut().zip(pivot_row).skip(col) {
+                    *v -= f * p;
                 }
                 b[row] -= f * b[col];
             }

@@ -879,13 +879,13 @@ impl RawDevelopSettings {
 
     /// The crop, Straighten and the quarter turns leave the picture as it is.
     pub fn geometry_neutral(&self) -> bool {
-        self.crop == FULL_CROP && self.straighten == 0.0 && self.quarter_turns % 4 == 0
+        self.crop == FULL_CROP && self.straighten == 0.0 && self.quarter_turns.is_multiple_of(4)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{FULL_CROP, crop_corners, crop_inside, straightened, unstraightened};
 
     /// A straightened crop shrinks about its centre until it shows no corner past the picture; a level one is only
     /// held to the frame; a point turned and turned back is where it was.

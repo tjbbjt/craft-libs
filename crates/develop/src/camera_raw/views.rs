@@ -92,7 +92,7 @@ fn masking(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, job: &Develop
 
 /// The selection of `mask` laid over the picture in red, half strength.
 fn overlay(px: &mut [[f32; 4]], w: usize, h: usize, mask: &LocalMask, job: &DevelopJob<'_>) {
-    let Some(alpha) = super::masks::selection(mask, w, h, job, Some(&px.to_vec())) else { return };
+    let Some(alpha) = super::masks::selection(mask, w, h, job, Some(&*px)) else { return };
     const TINT: [f32; 3] = [0.95, 0.15, 0.2];
     for (q, a) in px.iter_mut().zip(alpha) {
         let k = a * 0.5;

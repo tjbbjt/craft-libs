@@ -98,7 +98,7 @@ pub(super) fn apply(px: &mut [[f32; 4]], w: usize, h: usize, c: &LensCorrection,
     let lens = Lens::new(c, ca);
     let source = px.to_vec();
     let read = |x: f32, y: f32, ch: usize| sample(&source, w, h, x, y, ch);
-    run(px, w, h, Area::whole(w, h), &lens, enc, &read);
+    run(px, w, Area::whole(w, h), &lens, enc, &read);
 }
 
 /// Undoes the lens on `out`, the part `area` of a picture (`w × h` of it), reading the source through `read` (a point
@@ -109,10 +109,10 @@ pub fn correct(out: &mut [[f32; 4]], w: usize, h: usize, area: Area, c: &LensCor
         return;
     }
     let lens = Lens::new(c, c.ca_scale);
-    run(out, w, h, area, &lens, Encoding::of(gamma), read);
+    run(out, w, area, &lens, Encoding::of(gamma), read);
 }
 
-fn run(out: &mut [[f32; 4]], w: usize, h: usize, area: Area, lens: &Lens, enc: Encoding, read: &(dyn Fn(f32, f32, usize) -> f32 + Sync)) {
+fn run(out: &mut [[f32; 4]], w: usize, area: Area, lens: &Lens, enc: Encoding, read: &(dyn Fn(f32, f32, usize) -> f32 + Sync)) {
     let (cx, cy) = (area.width / 2.0, area.height / 2.0);
     let radius = (area.width.hypot(area.height) / 2.0).max(1.0);
     let moves = lens.moves();
@@ -232,7 +232,7 @@ mod tests {
     use crate::camera_raw::types::LensProfile;
 
     fn grid(w: usize, h: usize) -> Vec<[f32; 4]> {
-        (0..w * h).map(|i| if ((i % w) / 8 + (i / w) / 8) % 2 == 0 { [0.8, 0.8, 0.8, 1.0] } else { [0.2, 0.2, 0.2, 1.0] }).collect()
+        (0..w * h).map(|i| if ((i % w) / 8 + (i / w) / 8).is_multiple_of(2) { [0.8, 0.8, 0.8, 1.0] } else { [0.2, 0.2, 0.2, 1.0] }).collect()
     }
 
     /// A profile that pulls the corners in moves them and leaves the centre; its vignetting lightens the corners more

@@ -584,7 +584,7 @@ mod tests {
                 let (x, y) = (i % s, i / s);
                 let slope = 0.02 + 0.6 * y as f32 / s as f32 + 0.1 * x as f32 / s as f32;
                 let texture = if x < flat_from {
-                    0.04 * ((x as f32 * 1.3).sin() + (y as f32 * 0.9).sin()) + if (x / 9 + y / 7) % 2 == 0 { 0.05 } else { 0.0 }
+                    0.04 * ((x as f32 * 1.3).sin() + (y as f32 * 0.9).sin()) + if (x / 9 + y / 7).is_multiple_of(2) { 0.05 } else { 0.0 }
                 } else {
                     0.0
                 };
