@@ -33,8 +33,9 @@ use craft_behavior::kurbo::Rect as DocRect;
 use craft_behavior::{CancelReason, EditEvent, EditHistory, Mixed, PixelSize};
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
 use craft_theme::TypeRole;
+use craft_ui::buttons::Button;
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
-use craft_ui::contract::{Bind, Pattern, Remember as _, Show as _, ShowContainer as _};
+use craft_ui::contract::{Bind, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::dialog::{
     DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
     FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
@@ -740,16 +741,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         if self.target == RawTarget::OpenRaw {
             plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
         }
-        // Several raws: their settings copied, pasted and synced across the picked ones.
-        if self.filmstrip.len() > 1 {
-            let many = self.picks.chosen().len() > 1;
-            let every = self.picks.chosen().len() == self.filmstrip.len();
-            let other = |label: &Label| FooterButton::new(label.clone(), DialogRole::Other).stays_open(true);
-            plan.push((Footer::SelectAll, other(&Label::from(words.select_all.clone())).enabled(!every)));
-            plan.push((Footer::Copy, other(&Label::from(words.copy_settings.clone()))));
-            plan.push((Footer::Paste, other(&Label::from(words.paste_settings.clone())).enabled(self.copied.is_some())));
-            plan.push((Footer::Sync, other(&Label::from(words.sync_settings.clone())).enabled(many)));
-        }
         plan.push((Footer::Save, FooterButton::new(words.save_settings.clone(), DialogRole::Other).stays_open(true)));
         plan.push((Footer::Load, FooterButton::new(words.load_settings.clone(), DialogRole::Other).stays_open(true)));
         plan.push((Footer::Cancel, FooterButton::new(common.cancel.clone(), DialogRole::Cancel)));
@@ -921,8 +912,24 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     let strip_height = if show_strip { (ui.spacing().interact_size.y * 4.0).min(whole.height() / 3.0) } else { 0.0 };
                     let (above, below) = whole.split_top_bottom_at_y(whole.bottom() - strip_height);
                     if show_strip {
+                        let has_copied = w.copied.is_some();
                         ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-                            let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).horizontal(true).picks(&mut picks).show(ui);
+                            ui.horizontal_top(|ui| {
+                                // Copying, pasting and syncing settings across the picked raws, beside the raws (in the
+                                // footer they made the settings side as wide as the buttons).
+                                ui.vertical(|ui| {
+                                    for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
+                                        Row::new().show(ui, |ui, _| {
+                                            for one in which {
+                                                if settings_button(ui, &words, one, (&picks, w.filmstrip.len(), has_copied)) {
+                                                    actions.borrow_mut().push(Action::Settings(one));
+                                                }
+                                            }
+                                        });
+                                    }
+                                });
+                                let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).horizontal(true).picks(&mut picks).show(ui);
+                            });
                         });
                         if current != w.current {
                             picked = Some(current);
@@ -1232,4 +1239,16 @@ impl RawDevelopWorkspace {
             RawTarget::Filter | RawTarget::SmartFilter => common.ok.clone(),
         }
     }
+}
+
+/// One of the buttons beside the filmstrip that copy, paste and sync settings across the picked raws (`picks` of
+/// `count` raws, settings copied or not): true when it was clicked.
+fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picks, count, copied): (&FilmPicks, usize, bool)) -> bool {
+    let (label, enabled, salt) = match which {
+        Footer::SelectAll => (words.select_all.clone(), picks.chosen().len() < count, "select-all"),
+        Footer::Copy => (words.copy_settings.clone(), true, "copy-settings"),
+        Footer::Paste => (words.paste_settings.clone(), copied, "paste-settings"),
+        _ => (words.sync_settings.clone(), picks.chosen().len() > 1, "sync-settings"),
+    };
+    clicked(&Button::new(label).id_salt(salt).enabled(enabled).show(ui))
 }

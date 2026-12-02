@@ -245,7 +245,11 @@ impl<'a> RawFilmstrip<'a> {
             let mut picked = None;
             let pad = ui.spacing().item_spacing.x;
             let name_height = ui.text_style_height(&egui::TextStyle::Small);
-            let height = ui.available_height().max(name_height * 4.0);
+            // The row's scroll bar gets its own room under the tiles (the theme's bars float over what they scroll,
+            // and here they hid the names).
+            let scroll = &ui.spacing().scroll;
+            let bar = scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
+            let height = (ui.available_height() - bar).max(name_height * 4.0);
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
             // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
             // the first pass), so a long set's shown tile is never left off the row's end.
@@ -257,7 +261,7 @@ impl<'a> RawFilmstrip<'a> {
             });
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
             ui.style_mut().always_scroll_the_only_direction = true;
-            egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").auto_shrink([false, true]).show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").auto_shrink([false, false]).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (index, item) in items.iter().enumerate() {
                         let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);

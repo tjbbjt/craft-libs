@@ -597,6 +597,29 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
 
+/// The buttons that copy, paste and sync settings across several raws sit beside the filmstrip: the footer, and with
+/// it the settings side, is as wide with a set of raws as with one.
+#[test]
+fn a_set_of_raws_leaves_the_footer_as_wide_as_one_raw() {
+    let open_left = |names: &[&str]| {
+        let host = Rc::new(RefCell::new(DialogHost::new()));
+        let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+        let open = RawDevelopOpen::new(names[0], PixelSize::new(IMAGE[0], IMAGE[1]), RawTarget::OpenRaw, RawDevelopSettings::default())
+            .demosaic(Demosaic::Ahd)
+            .filmstrip(names.iter().copied().map(RawFilmItem::new).collect(), 0);
+        host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+        fixture.idle(10);
+        let cancel = fixture.by_label("Cancel").expect("Cancel").rect.left();
+        let sync = fixture.by_label("Sync Settings").map(|node| node.rect);
+        (cancel, sync)
+    };
+    let (one, none) = open_left(&["IMG_0001.CR3"]);
+    let (set, sync) = open_left(&["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3"]);
+    assert!(none.is_none(), "one raw has nothing to sync");
+    assert!(sync.is_some_and(|rect| rect.right() < set), "Sync Settings is beside the filmstrip, not in the footer");
+    assert!((one - set).abs() < 1.0, "the footer starts where it did with one raw: {one} and {set}");
+}
+
 /// Select All picks every raw, and Sync Settings gives the other picked raws the shown raw's settings.
 #[test]
 fn select_all_and_sync_give_the_other_raws_the_shown_ones_settings() {
