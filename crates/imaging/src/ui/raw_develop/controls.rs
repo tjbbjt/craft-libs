@@ -778,7 +778,7 @@ impl<'p> Rows<'p> {
     }
 
     /// The Demosaic select of the Detail section.
-    fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic) {
+    fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic, denoiser: Option<&str>) {
         let entries = [
             Entry::new(Demosaic::Ahd, words.demosaic_ahd.clone()),
             Entry::new(Demosaic::Mhc, words.demosaic_mhc.clone()),
@@ -788,6 +788,14 @@ impl<'p> Rows<'p> {
         let events = Select::new(words.demosaic.clone(), Bind::given(current), &entries).show(ui).events;
         if let Some(picked) = events.value().copied() {
             self.pass.demosaic = Some(picked);
+        }
+        // Denoise says what it runs: the app's model, or the built-in denoiser.
+        if current == Demosaic::Denoise {
+            let with = match denoiser {
+                Some(model) => Label::from(words.denoise_with.fill(&[("model", model)])),
+                None => words.denoise_builtin.clone(),
+            };
+            Text::new(with).role(TypeRole::Caption).show(ui);
         }
         // The preview shows the raw as it was first decoded: a new method applies when it opens.
         Text::new(words.demosaic_on_open.clone()).role(TypeRole::Caption).show(ui);
@@ -912,6 +920,9 @@ pub struct RawDevelopPanel<'a> {
     /// The mask the Masks pane shows.
     #[prop]
     mask_selected: Option<usize>,
+    /// The denoise model Denoise runs, as the app names it; `None` for the built-in denoiser.
+    #[prop]
+    denoiser: Option<String>,
     /// The brush the Masks pane paints with.
     #[prop]
     brush: BrushSettings,
@@ -947,6 +958,7 @@ impl<'a> RawDevelopPanel<'a> {
             as_shot_kelvin: None,
             lens_status: LensStatus::Unknown,
             mask_selected: None,
+            denoiser: None,
             brush: BrushSettings::default(),
         }
     }
@@ -954,7 +966,8 @@ impl<'a> RawDevelopPanel<'a> {
     /// Draws the sections. A body that runs twice in one pass (the measuring run, then the real one) builds its rows
     /// afresh each run; only the real run sees input, so the edit is the real run's.
     pub fn show(self, ui: &mut Ui) -> RawDevelopPanelOutput {
-        let Self { mut settings, demosaic, point_selected, geometry, pane, hidden, as_shot_kelvin, lens_status, mask_selected, brush } = self;
+        let Self { mut settings, demosaic, point_selected, geometry, pane, hidden, as_shot_kelvin, lens_status, mask_selected, denoiser, brush } =
+            self;
         let words = Env::of(ui).words::<RawDevelopWords>();
         let defaults = RawDevelopSettings::default();
         let shown = Stack::new().show(ui, |ui, root| {
@@ -981,7 +994,7 @@ impl<'a> RawDevelopPanel<'a> {
                 });
                 develop_section(ui, &mut rows, &words, DevelopSection::Detail, eye(DevelopSection::Detail), false, |ui, rows| {
                     if let Some(current) = demosaic {
-                        rows.demosaic(ui, &words, current);
+                        rows.demosaic(ui, &words, current, denoiser.as_deref());
                     }
                     rows.table(ui, &words, DETAIL);
                 });

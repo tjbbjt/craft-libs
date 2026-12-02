@@ -450,6 +450,10 @@ craft_ui::words! {
         demosaic_denoise: "rawDevelop.demosaicDenoise" = "Denoise (slower)";
         /// Under the Demosaic select.
         demosaic_on_open: "rawDevelop.demosaicOnOpen" = "The preview shows the raw as first decoded; the method applies when it opens.";
+        /// Under the Demosaic select with Denoise picked: the denoise model the app runs.
+        denoise_with: "rawDevelop.denoiseWith" = "Denoises with {model}";
+        /// Under the Demosaic select with Denoise picked, when the app has no model: its built-in denoiser.
+        denoise_builtin: "rawDevelop.denoiseBuiltin" = "Denoises with the built-in denoiser (no model installed)";
         /// The Masks pane and its rail button.
         pane_masks: "rawDevelop.paneMasks" = "Masks";
         /// The heading of the new mask buttons.

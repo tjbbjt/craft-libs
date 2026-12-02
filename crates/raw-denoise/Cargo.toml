@@ -13,6 +13,8 @@ workspace = true
 [features]
 default = []
 rawnind-model = []
+# A denoise model run on the processor: the network read from its `.onnx` file and a pure-Rust matrix backend.
+runtime = ["dep:faer"]
 
 [dependencies]
 craft-develop = { workspace = true }
@@ -24,3 +26,8 @@ rayon = { workspace = true }
 thiserror = { workspace = true }
 # Timing that works in the browser too (the tile run's profile).
 web-time = "1.1"
+# Safe matrix views over a pure-Rust GEMM backend for the model runner: no BLAS, build scripts or thread pool of its own.
+faer = { package = "faer-core", version = "=0.17.1", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

@@ -774,6 +774,8 @@ raw-cr2 = ["raw", "craft-raw/cr2"]
 raw-cr3 = ["raw", "craft-raw/cr3"]
 raw-crw = ["raw", "craft-raw/crw"]
 raw-denoise = ["dep:craft-raw-denoise"]
+# A denoise model the user brings or downloads, run on the processor.
+raw-denoise-runtime = ["raw-denoise", "craft-raw-denoise/runtime"]
 raw-dng = ["raw", "craft-raw/dng"]
 raw-erf = ["raw", "craft-raw/erf"]
 raw-hasselblad = ["raw", "craft-raw/hasselblad"]

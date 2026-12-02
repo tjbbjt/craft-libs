@@ -223,7 +223,7 @@ See the [release notes](CHANGELOG.md) for included functionality and known limit
   Hasselblad 3FR/FFF, Minolta MRW, Epson ERF, Mamiya MEF, Kodak DCS, Pentax PEF, Samsung SRW, Canon CR2, Nikon NEF/NRW, Panasonic RW2, Fujifilm RAF, Olympus ORF (uncompressed), Sony ARW, Canon CR3 and Canon CRW (through
   `craft-crw`) so far; demosaicing and everything after stay with the develop
   pipeline.
-- [`craft-raw-denoise`](crates/raw-denoise/README.md): raw denoise before the demosaic, from LightCraft: the built-in block-matching denoiser (the noise measured from each photo), Bayer tiling and blending, model metadata and bounded cache formats.
+- [`craft-raw-denoise`](crates/raw-denoise/README.md): raw denoise before the demosaic, from LightCraft: the built-in block-matching denoiser (the noise measured from each photo), Bayer tiling and blending, model metadata and bounded cache formats, and (`runtime`) a pure-Rust processor runner for a denoise model the person brings or downloads.
 - [`craft-preview-cache`](crates/preview-cache/README.md): previews of large sets of photos, from
   LightCraft: 128-bit content hashes, a cost-bounded memory LRU, a byte-bounded JPEG disk cache, the
   two together with background writes and generations, and a prioritized job pool.

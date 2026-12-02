@@ -513,6 +513,8 @@ pub struct RawDevelopWorkspace {
     as_shot_kelvin: Option<f32>,
     /// What the app knows of the shown raw's lens.
     lens_status: LensStatus,
+    /// The denoise model the app runs for Denoise ([`RawDevelopWorkspace::set_denoiser`]).
+    denoiser: Option<String>,
     /// The profile the app found for the shown raw's lens, and the red and blue scales it measured on the picture:
     /// what Use Profile Corrections and Remove Chromatic Aberration apply. The settings people keep don't carry them;
     /// the develop and Open get them.
@@ -587,6 +589,7 @@ impl RawDevelopWorkspace {
             snapshot_draft: String::new(),
             as_shot_kelvin: None,
             lens_status: LensStatus::Unknown,
+            denoiser: None,
             lens_profile: None,
             lens_ca: None,
             detail_view: None,
@@ -611,6 +614,11 @@ impl RawDevelopWorkspace {
     /// Tells the workspace what the app knows of the shown raw's lens, for the Optics section.
     pub fn set_lens_status(&mut self, status: LensStatus) {
         self.lens_status = status;
+    }
+
+    /// Tells the workspace the denoise model the app runs for Denoise, by name; `None` for the built-in denoiser.
+    pub fn set_denoiser(&mut self, model: Option<String>) {
+        self.denoiser = model;
     }
 
     /// Gives the workspace the profile the app found for the shown raw's lens and the red and blue scales it
@@ -1445,6 +1453,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     if let Some(at) = w.mask_selected {
                         panel = panel.mask_selected(at);
                     }
+                    if let Some(model) = &w.denoiser {
+                        panel = panel.denoiser(model.clone());
+                    }
                     if let Some(at) = w.point_selected {
                         panel = panel.point_selected(at);
                     }
@@ -2005,6 +2016,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("grid".to_owned(), serde_json::Value::Bool(self.grid));
             map.insert("asShotKelvin".to_owned(), self.as_shot_kelvin.map_or(serde_json::Value::Null, serde_json::Value::from));
             map.insert("lensStatus".to_owned(), serde_json::Value::from(lens_status_json(&self.lens_status)));
+            map.insert("denoiser".to_owned(), serde_json::Value::from(self.denoiser.clone()));
             map.insert("hidden".to_owned(), self.hidden.iter().map(|s| serde_json::Value::from(s.name())).collect());
             map.insert("outputLine".to_owned(), self.output_line.as_ref().map_or(serde_json::Value::Null, |l| serde_json::Value::from(l.as_str())));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
