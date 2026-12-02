@@ -598,6 +598,42 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
 
+/// Before and after side by side shows a second canvas, half as wide, beside the edited one; a split shows both over the
+/// same area; Q steps through the layouts; Swap changes which side the before picture is on.
+#[test]
+fn before_and_after_side_by_side_and_split() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    // The pictures: the canvases as tall as the picture's (the scope may draw small canvases of its own).
+    let all = |fixture: &Fixture| fixture.by_role(Role::CANVAS).into_iter().map(|t| t.rect).collect::<Vec<Rect>>();
+    let tall = all(&fixture).iter().map(Rect::height).fold(0.0, f32::max);
+    let canvases = |fixture: &Fixture| {
+        let mut rects: Vec<Rect> = all(fixture).into_iter().filter(|r| r.height() > tall * 0.8).collect();
+        rects.sort_by(|a, b| a.left().total_cmp(&b.left()));
+        rects
+    };
+    let alone = canvases(&fixture);
+    assert_eq!(alone.len(), 1, "one picture to begin with");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::Q, Modifiers::NONE).idle(6);
+    let side = canvases(&fixture);
+    assert_eq!(side.len(), 2, "side by side: two pictures");
+    assert!(side[0].right() <= side[1].left() + 1.0 && side[0].width() < alone[0].width() * 0.6, "each half as wide: {side:?}");
+    let swap = fixture.by_label("Swap").expect("Swap");
+    fixture.click(&swap).idle(6);
+    let fields = host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields");
+    assert_eq!((fields["compare"].clone(), fields["compareSwapped"].clone()), (serde_json::json!("sideBySide"), serde_json::json!(true)));
+    focus_canvas(&mut fixture);
+    fixture.key(Key::Q, Modifiers::NONE).idle(6);
+    let split = canvases(&fixture);
+    assert!(split.len() == 2 && (split[0].width() - split[1].width()).abs() < 1.0, "a split: both pictures over the same area: {split:?}");
+    focus_canvas(&mut fixture);
+    fixture.key(Key::Q, Modifiers::NONE).idle(6);
+    assert_eq!(canvases(&fixture).len(), 1, "and back to one");
+}
+
 /// A preset's button applies its settings as one step; Save Preset keeps the settings shown under a name and reports
 /// it for the app to keep; a preset's Delete forgets it and reports that too.
 #[test]

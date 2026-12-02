@@ -36,7 +36,7 @@ use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, Sam
 use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
-use craft_ui::contract::{Bind, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
+use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::dialog::{
     DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
     FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
@@ -44,6 +44,7 @@ use craft_ui::dialog::{
 use craft_ui::display::{Picture, Text};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
+use craft_ui::pickers::Select;
 use craft_ui::primitives::Checker;
 use craft_ui::runtime::commands::{CommandSet as _, Commands as _, FirePhase};
 use craft_ui::runtime::env::{Env, Label};
@@ -292,6 +293,8 @@ enum Action {
     Settings(Footer),
     /// A preset applied, saved or deleted.
     Preset(presets::PresetPick),
+    /// The before and after layout changed, or swapped sides.
+    Compare((RawCompare, bool)),
     /// An undo or redo.
     Step(Step),
 }
@@ -345,6 +348,9 @@ pub struct RawDevelopWorkspace {
     /// The presets the app keeps, and the name being typed for a new one.
     presets: Vec<RawPreset>,
     preset_draft: String,
+    /// The before and after layout, and whether the before picture is on the right (the bottom half of a split).
+    compare: RawCompare,
+    compare_swapped: bool,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -387,6 +393,8 @@ impl RawDevelopWorkspace {
             copied: None,
             presets: Vec::new(),
             preset_draft: String::new(),
+            compare: RawCompare::Off,
+            compare_swapped: false,
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -917,6 +925,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             w.tool = RawTool::WhiteBalance;
                         }
                         (RawDevelopCommands::SelectAll, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::SelectAll)),
+                        (RawDevelopCommands::Compare, FirePhase::Press) => {
+                            actions.borrow_mut().push(Action::Compare((w.compare.next(), w.compare_swapped)));
+                        }
+                        (RawDevelopCommands::SwapCompare, FirePhase::Press) => {
+                            actions.borrow_mut().push(Action::Compare((w.compare, !w.compare_swapped)));
+                        }
                         (RawDevelopCommands::CopySettings, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::Copy)),
                         (RawDevelopCommands::PasteSettings, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::Paste)),
                         (RawDevelopCommands::SyncSettings, FirePhase::Press) => actions.borrow_mut().push(Action::Settings(Footer::Sync)),
@@ -974,6 +988,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let navigation = w.navigation;
                 let checkerboard = w.checkerboard;
                 let tool = w.tool;
+                let compare = (w.compare, w.compare_swapped);
                 let show_strip = w.filmstrip.len() > 1;
                 let mut current = w.current;
                 let mut picks = w.picks.clone();
@@ -1023,6 +1038,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 bar = bar.note(note);
                             }
                             bar.show(ui);
+                            if let Some(next) = compare_row(ui, &words, compare) {
+                                actions.borrow_mut().push(Action::Compare(next));
+                            }
                             if let Some(stand_in) = &stand_in {
                                 show_stand_in(ui, stand_in);
                                 return;
@@ -1064,23 +1082,37 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 };
                                 marks.show_at(ui, rect);
                             };
+                            // Before and after: the picture before the settings beside the edited one, or under it with the
+                            // edited one shown on one side of a split; both through the same view.
+                            let (before_rect, picture_rect, picture_clip) = compare_rects(compare, ui.available_rect_before_wrap());
+                            if let Some(rect) = before_rect {
+                                show_before(ui, rect, &mut view, source.before(), (navigation, checkerboard));
+                            }
                             let canvas = FullWindowCanvas::new(Bind::bound(&mut view), raster).navigation(navigation).controls(controls);
                             let canvas = match checkerboard {
                                 Some(checker) => canvas.checkerboard(checker),
                                 None => canvas,
                             };
+                            let mut picture = ui.new_child(egui::UiBuilder::new().max_rect(picture_rect).id_salt("raw-develop-picture"));
+                            if let Some(clip) = picture_clip {
+                                picture.set_clip_rect(clip.intersect(picture.clip_rect()));
+                            }
                             let out = match tool {
-                                RawTool::Hand | RawTool::WhiteBalance => canvas.show(ui),
+                                RawTool::Hand | RawTool::WhiteBalance => canvas.show(&mut picture),
                                 RawTool::Zoom => {
                                     let zoom = w.zoom_tool.get_or_insert_with(|| ZoomTool::new(navigation));
                                     zoom.options = navigation;
-                                    canvas.tool(zoom).show(ui)
+                                    canvas.tool(zoom).show(&mut picture)
                                 }
                                 RawTool::Sampler => {
                                     let mut pass = w.sampler_tool.pass(&w.samplers, size);
-                                    canvas.tool(&mut pass).show(ui)
+                                    canvas.tool(&mut pass).show(&mut picture)
                                 }
                             };
+                            ui.advance_cursor_after_rect(picture_rect);
+                            if let Some(clip) = picture_clip {
+                                split_line(ui, picture_rect, clip);
+                            }
                             canvas_id = Some(out.response.id);
                             if tool == RawTool::WhiteBalance && out.response.clicked() {
                                 white_at = out.hover.map(|point| [point.x, point.y]);
@@ -1152,6 +1184,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::Preset(pick) => {
                     self.preset_action(pick, Arc::from(words.apply_preset.as_str()));
                 }
+                Action::Compare((compare, swapped)) => {
+                    self.compare = compare;
+                    self.compare_swapped = swapped;
+                }
                 Action::Step(_) => {}
             }
         }
@@ -1188,6 +1224,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
             map.insert("copied".to_owned(), serde_json::Value::Bool(self.copied.is_some()));
             map.insert("presets".to_owned(), self.presets.iter().map(|p| serde_json::Value::from(p.name.as_str())).collect());
+            map.insert("compare".to_owned(), serde_json::Value::from(self.compare.key()));
+            map.insert("compareSwapped".to_owned(), serde_json::Value::Bool(self.compare_swapped));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
             if self.filmstrip.len() > 1 {
                 map.insert("picked".to_owned(), self.picks.chosen().iter().copied().collect());
@@ -1218,6 +1256,14 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             "whiteBalance" => self.white_field(source, field, &value, Arc::from(words.white_balance.as_str()), words.white_unreadable.as_str()),
             "copySettings" | "pasteSettings" | "syncSettings" => self.settings_field(field, &value, Arc::from(words.paste_settings.as_str())),
             "applyPreset" | "savePreset" | "deletePreset" => self.preset_field(field, &value, Arc::from(words.apply_preset.as_str())),
+            "compare" => {
+                self.compare = value.as_str().and_then(RawCompare::from_key).ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                Ok(())
+            }
+            "compareSwapped" => {
+                self.compare_swapped = flag(field, &value)?;
+                Ok(())
+            }
             "undo" | "redo" => {
                 if flag(field, &value)? {
                     let step = if field == "undo" { Step::Undo } else { Step::Redo };
@@ -1337,4 +1383,98 @@ fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picks, 
         _ => (words.sync_settings.clone(), picks.chosen().len() > 1, "sync-settings"),
     };
     clicked(&Button::new(label).id_salt(salt).enabled(enabled).show(ui))
+}
+
+/// How the picture before the settings is shown beside the edited one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum RawCompare {
+    /// The edited picture alone (Y still shows the before picture while held).
+    #[default]
+    Off,
+    /// The two side by side, each the whole picture.
+    SideBySide,
+    /// One picture split down the middle: the before picture on one side, the edited one on the other.
+    Split,
+}
+
+impl RawCompare {
+    /// The layout Compare moves to from this one: Off, Side by Side, Split, then Off again.
+    fn next(self) -> Self {
+        match self {
+            Self::Off => Self::SideBySide,
+            Self::SideBySide => Self::Split,
+            Self::Split => Self::Off,
+        }
+    }
+
+    /// The automation's name of the layout.
+    fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::SideBySide => "sideBySide",
+            Self::Split => "split",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        [Self::Off, Self::SideBySide, Self::Split].into_iter().find(|c| c.key() == key)
+    }
+}
+
+/// Where the layout `compare` (and whether it is swapped) puts the pictures in `area`: the before picture's rect, the
+/// edited picture's rect, and the part of that the edited picture shows in (one half of a split).
+fn compare_rects((compare, swapped): (RawCompare, bool), area: egui::Rect) -> (Option<egui::Rect>, egui::Rect, Option<egui::Rect>) {
+    let (left, right) = area.split_left_right_at_fraction(0.5);
+    match compare {
+        RawCompare::Off => (None, area, None),
+        RawCompare::SideBySide if swapped => (Some(right), left, None),
+        RawCompare::SideBySide => (Some(left), right, None),
+        RawCompare::Split => (Some(area), area, Some(if swapped { left } else { right })),
+    }
+}
+
+/// The picture before the settings in `rect`, through `view` (shared with the edited picture, so zoom and pan move
+/// both): no tool and no overlays, only the view's own navigation.
+fn show_before(
+    ui: &mut Ui,
+    rect: egui::Rect,
+    view: &mut FullWindowView,
+    raster: &dyn RasterSource,
+    (navigation, checkerboard): (NavigationOptions, Option<Checker>),
+) {
+    let mut before = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt("raw-develop-before"));
+    let canvas = FullWindowCanvas::new(Bind::bound(view), raster).navigation(navigation);
+    let canvas = match checkerboard {
+        Some(checker) => canvas.checkerboard(checker),
+        None => canvas,
+    };
+    let _ = canvas.show(&mut before);
+}
+
+/// The line between the two halves of a split in `area`, at the edge of the edited picture's half `shown`.
+fn split_line(ui: &Ui, area: egui::Rect, shown: egui::Rect) {
+    let x = if (shown.left() - area.left()).abs() < 0.5 { shown.right() } else { shown.left() };
+    ui.painter().vline(x, area.y_range(), ui.visuals().widgets.noninteractive.fg_stroke);
+}
+
+/// The Compare select under the zoom bar (Off, Side by Side, Split) and Swap: the layout asked for, if it changed.
+fn compare_row(ui: &mut Ui, words: &RawDevelopWords, (compare, swapped): (RawCompare, bool)) -> Option<(RawCompare, bool)> {
+    let entries = [
+        Entry::new(RawCompare::Off, words.compare_off.clone()),
+        Entry::new(RawCompare::SideBySide, words.compare_side_by_side.clone()),
+        Entry::new(RawCompare::Split, words.compare_split.clone()),
+    ];
+    let mut next = None;
+    Row::new().show(ui, |ui, _| {
+        let events = Select::new(words.compare.clone(), Bind::given(compare), &entries).id_salt("compare").show(ui).events;
+        if let Some(picked) = events.value().copied() {
+            next = Some((picked, swapped));
+        }
+        let swap = Button::new(words.compare_swap.clone()).id_salt("compare-swap").enabled(compare != RawCompare::Off).show(ui);
+        if clicked(&swap) {
+            next = Some((compare, !swapped));
+        }
+    });
+    next
 }

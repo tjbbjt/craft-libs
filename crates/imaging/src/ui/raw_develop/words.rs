@@ -82,6 +82,16 @@ craft_ui::words! {
         delete_preset_of: template "rawDevelop.deletePresetOf" = "Delete the preset {name}";
         /// The history step of applying a preset.
         apply_preset: "rawDevelop.applyPreset" = "Apply Preset";
+        /// The before and after layout select.
+        compare: "rawDevelop.compare" = "Before and After";
+        /// The layout with the edited picture alone.
+        compare_off: "rawDevelop.compareOff" = "Off";
+        /// The layout with the two pictures side by side.
+        compare_side_by_side: "rawDevelop.compareSideBySide" = "Side by Side";
+        /// The layout with one picture split between before and after.
+        compare_split: "rawDevelop.compareSplit" = "Split";
+        /// The button that swaps the two sides.
+        compare_swap: "rawDevelop.compareSwap" = "Swap";
         /// The Demosaic select's name.
         demosaic: "rawDevelop.demosaic" = "Demosaic";
         /// The AHD demosaic.

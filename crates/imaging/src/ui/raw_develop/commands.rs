@@ -25,6 +25,12 @@ pub enum RawDevelopCommands {
     /// The shown raw's settings on the other picked raws.
     #[command(modal = "in_dialogs", label = "Sync Settings", default = "Cmd+Alt+S")]
     SyncSettings,
+    /// The before and after layout: Off, Side by Side, Split, in turn.
+    #[command(modal = "in_dialogs", label = "Before and After Layout", default = "Q")]
+    Compare,
+    /// The before and after pictures change sides.
+    #[command(modal = "in_dialogs", label = "Swap Before and After", default = "Shift+Q")]
+    SwapCompare,
     /// The sampler tool.
     #[command(modal = "in_dialogs", label = "Color Sampler Tool", default = "S")]
     SamplerTool,
