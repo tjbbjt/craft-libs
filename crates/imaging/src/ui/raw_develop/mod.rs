@@ -41,7 +41,7 @@ use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, Sam
 use craft_theme::TypeRole;
 use craft_ui::buttons::{Button, IconButton};
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, WheelScheme, ZoomTool};
-use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, Sizing, clicked};
+use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::dialog::{
     DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
     FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
@@ -53,7 +53,7 @@ use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::Checker;
 use craft_ui::runtime::commands::{CommandSet as _, Commands as _, FirePhase};
-use craft_ui::runtime::env::{Env, Label};
+use craft_ui::runtime::env::{Env, Label, in_room};
 use craft_ui::runtime::memory::{SaveKey, saved_value, set_saved_value};
 use craft_ui::runtime::pending::Pending;
 use craft_ui::runtime::windows::WindowSpec;
@@ -1422,95 +1422,96 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let (before, floating_now) = (w.before, w.floating);
                 let (at, has_selection) = (w.hover, source.has_selection());
                 let standing_in = w.stand_in.is_some();
-                // The settings column is as wide as a dock column whatever it holds: its rows take its width (a slider
-                // runs across it) and a curve or the Color Mixer stays inside it, instead of the column growing to
-                // its widest content and leaving the rows short.
-                let room = ui.available_height();
-                let column = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(Env::of(ui).tokens.size.dock.column, room));
-                let side = FullWindowSide::new(words.settings.clone()).sizing(Sizing::FillWidth).show_at(ui, column, |ui, _| {
-                    // Save and Load Settings, at the column's top.
-                    Row::new().show(ui, |ui, _| {
-                        for (which, icon, word) in [(Footer::Save, "save", &words.save_settings), (Footer::Load, "folder_open", &words.load_settings)]
-                        {
-                            let button = IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-settings-file", icon)).show(ui);
-                            if clicked(&button) {
-                                actions.borrow_mut().push(Action::File(which));
-                            }
-                        }
-                    });
-                    if standing_in {
-                        ui.disable();
-                    }
-                    let mut floating = floating_now;
-                    if let Some(state) = w.scope.as_mut()
-                        && !floating_now
-                    {
-                        let region = state.settings.selected_region;
-                        let mut out = None;
-                        source.scope(before, region, at, &mut |frame| {
-                            let strip = RawScopeStrip::new(&mut *state, frame.as_ref(), Bind::given(settings.clone()))
-                                .floating(Bind::bound(&mut floating))
-                                .has_selection(has_selection)
-                                .show(ui);
-                            out = Some(strip);
-                        });
-                        // A source that shows no frame still gets its strip.
-                        let strip = out.unwrap_or_else(|| {
-                            RawScopeStrip::new(&mut *state, None, Bind::given(settings.clone()))
-                                .floating(Bind::bound(&mut floating))
-                                .has_selection(has_selection)
-                                .show(ui)
-                        });
-                        actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
-                    }
-                    if let Some(info) = &w.shot_info {
-                        Text::new(info.clone()).role(TypeRole::Caption).show(ui);
-                    }
-                    match w.pane {
-                        RawPane::Presets => {
-                            if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
-                                actions.borrow_mut().push(Action::Preset(pick));
-                            }
-                        }
-                        RawPane::Snapshots => {
-                            let snapshots = w.snapshots.get(&w.current).map_or(&[][..], Vec::as_slice);
-                            if let Some(pick) =
-                                presets::named_list(ui, &words, &presets::NamedList::snapshots(&words), snapshots, &mut w.snapshot_draft)
+                // The settings column is a dock column wide, in a room of its own: its rows take that width (a slider
+                // runs across it) and a curve or the Color Mixer stays inside it, instead of taking the room the dialog
+                // offers its sides (the window). In the flow, so the side region measures it as it shows it.
+                let column = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(Env::of(ui).tokens.size.dock.column, ui.available_height()));
+                in_room(ui, column, |ui| {
+                    FullWindowSide::new(words.settings.clone()).show(ui, |ui, _| {
+                        // Save and Load Settings, at the column's top.
+                        Row::new().show(ui, |ui, _| {
+                            for (which, icon, word) in
+                                [(Footer::Save, "save", &words.save_settings), (Footer::Load, "folder_open", &words.load_settings)]
                             {
-                                actions.borrow_mut().push(Action::Snapshot(pick));
+                                let button = IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-settings-file", icon)).show(ui);
+                                if clicked(&button) {
+                                    actions.borrow_mut().push(Action::File(which));
+                                }
                             }
+                        });
+                        if standing_in {
+                            ui.disable();
                         }
-                        RawPane::Edit | RawPane::Crop | RawPane::Masks => {}
-                    }
-                    let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()))
-                        .pane(w.pane)
-                        .hidden(w.hidden.clone())
-                        .lens_status(w.lens_status.clone())
-                        .brush(w.brush);
-                    if let Some(kelvin) = w.as_shot_kelvin {
-                        panel = panel.as_shot_kelvin(kelvin);
-                    }
-                    if let Some(at) = w.mask_selected {
-                        panel = panel.mask_selected(at);
-                    }
-                    if let Some(model) = &w.denoiser {
-                        panel = panel.denoiser(model.clone());
-                    }
-                    if let Some(at) = w.point_selected {
-                        panel = panel.point_selected(at);
-                    }
-                    if w.target == RawTarget::OpenRaw {
-                        panel = panel.geometry([w.size.width, w.size.height]);
-                    }
-                    if let Some(demosaic) = demosaic {
-                        panel = panel.demosaic(demosaic);
-                    }
-                    if let Some(next) = panel_actions(panel.show(ui), &mut actions.borrow_mut()) {
-                        w.demosaic = Some(next);
-                    }
-                    w.floating = floating;
+                        let mut floating = floating_now;
+                        if let Some(state) = w.scope.as_mut()
+                            && !floating_now
+                        {
+                            let region = state.settings.selected_region;
+                            let mut out = None;
+                            source.scope(before, region, at, &mut |frame| {
+                                let strip = RawScopeStrip::new(&mut *state, frame.as_ref(), Bind::given(settings.clone()))
+                                    .floating(Bind::bound(&mut floating))
+                                    .has_selection(has_selection)
+                                    .show(ui);
+                                out = Some(strip);
+                            });
+                            // A source that shows no frame still gets its strip.
+                            let strip = out.unwrap_or_else(|| {
+                                RawScopeStrip::new(&mut *state, None, Bind::given(settings.clone()))
+                                    .floating(Bind::bound(&mut floating))
+                                    .has_selection(has_selection)
+                                    .show(ui)
+                            });
+                            actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
+                        }
+                        if let Some(info) = &w.shot_info {
+                            Text::new(info.clone()).role(TypeRole::Caption).show(ui);
+                        }
+                        match w.pane {
+                            RawPane::Presets => {
+                                if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
+                                    actions.borrow_mut().push(Action::Preset(pick));
+                                }
+                            }
+                            RawPane::Snapshots => {
+                                let snapshots = w.snapshots.get(&w.current).map_or(&[][..], Vec::as_slice);
+                                if let Some(pick) =
+                                    presets::named_list(ui, &words, &presets::NamedList::snapshots(&words), snapshots, &mut w.snapshot_draft)
+                                {
+                                    actions.borrow_mut().push(Action::Snapshot(pick));
+                                }
+                            }
+                            RawPane::Edit | RawPane::Crop | RawPane::Masks => {}
+                        }
+                        let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()))
+                            .pane(w.pane)
+                            .hidden(w.hidden.clone())
+                            .lens_status(w.lens_status.clone())
+                            .brush(w.brush);
+                        if let Some(kelvin) = w.as_shot_kelvin {
+                            panel = panel.as_shot_kelvin(kelvin);
+                        }
+                        if let Some(at) = w.mask_selected {
+                            panel = panel.mask_selected(at);
+                        }
+                        if let Some(model) = &w.denoiser {
+                            panel = panel.denoiser(model.clone());
+                        }
+                        if let Some(at) = w.point_selected {
+                            panel = panel.point_selected(at);
+                        }
+                        if w.target == RawTarget::OpenRaw {
+                            panel = panel.geometry([w.size.width, w.size.height]);
+                        }
+                        if let Some(demosaic) = demosaic {
+                            panel = panel.demosaic(demosaic);
+                        }
+                        if let Some(next) = panel_actions(panel.show(ui), &mut actions.borrow_mut()) {
+                            w.demosaic = Some(next);
+                        }
+                        w.floating = floating;
+                    })
                 });
-                ui.advance_cursor_after_rect(side.output.response.rect);
                 // The rail of panes at the column's outer edge, as an icon a pane.
                 let opening = w.target == RawTarget::OpenRaw;
                 FullWindowSide::new(words.rail.clone()).headerless().unscrolled().show(ui, |ui, _| {

@@ -1050,8 +1050,8 @@ fn merge_asks_for_the_picked_raws() {
     assert!(merged, "the app is asked to merge tiles 0 and 2");
 }
 
-/// The settings column is as wide as a dock column, and a slider of the panel runs across it: the column neither
-/// grows to its widest content nor leaves its rows short.
+/// The settings column leaves the picture most of the window, and a slider of the panel runs across it inside it:
+/// the column neither grows to the window nor leaves its rows short. Every section's Reset lies inside it.
 #[trial]
 fn the_settings_columns_sliders_run_across_it() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
@@ -1066,6 +1066,9 @@ fn the_settings_columns_sliders_run_across_it() {
     let exposure = exposure.expect("the panel's Exposure slider").rect;
     assert!(column.width() < 1400.0 / 2.0, "the column leaves the picture most of the window: {column:?}");
     assert!(exposure.width() > column.width() * 0.6, "the slider runs across the column: {exposure:?} in {column:?}");
+    assert!(exposure.right() <= column.right() + 1.0, "the slider ends inside the column: {exposure:?} in {column:?}");
+    let reset = fixture.by_label("Reset Basic").expect("Basic's Reset").rect;
+    assert!(reset.right() <= column.right() + 1.0, "a section's Reset is not cut off: {reset:?} in {column:?}");
 }
 
 /// A right click on a tile opens the filmstrip's menu; Filmstrip on the Left moves the filmstrip down the left of
