@@ -424,6 +424,10 @@ impl<'a> RawFilmstrip<'a> {
                         let size = egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad);
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                         let is_shown = index == at;
+                        #[cfg(test)]
+                        if is_shown {
+                            follow_log::note(ui, format!("at {at} measuring {measuring} follow {follow} tile {rect:?} clip {:?}", ui.clip_rect()));
+                        }
                         if is_shown && follow {
                             if ui.clip_rect().contains_rect(rect) {
                                 seen_whole = true;
@@ -485,6 +489,30 @@ impl<'a> RawFilmstrip<'a> {
             }
         });
         shown.output
+    }
+}
+
+/// What the filmstrip did about following the raw shown, pass by pass: for a test that finds it didn't follow.
+#[cfg(test)]
+pub(crate) mod follow_log {
+    /// Where the lines are kept.
+    fn id() -> egui::Id {
+        egui::Id::new("raw-filmstrip-follow-log")
+    }
+
+    /// Notes `line`, keeping the last twenty.
+    pub(crate) fn note(ui: &egui::Ui, line: String) {
+        ui.ctx().data_mut(|d| {
+            let lines = d.get_temp_mut_or_default::<Vec<String>>(id());
+            lines.push(line);
+            let over = lines.len().saturating_sub(20);
+            lines.drain(..over);
+        });
+    }
+
+    /// The lines noted, oldest first.
+    pub(crate) fn lines(ctx: &egui::Context) -> Vec<String> {
+        ctx.data(|d| d.get_temp::<Vec<String>>(id())).unwrap_or_default()
     }
 }
 

@@ -417,7 +417,11 @@ fn a_long_filmstrip_follows_the_raw_shown_and_scrolls_with_the_wheel() {
     show(&host, &mut fixture, 39);
     fixture.idle(6);
     let last = tile(&fixture, 39).rect;
-    assert!(last.left() >= room.left() && last.right() <= room.right(), "the raw shown is scrolled into view: {last:?} in {room:?}");
+    let log = craft_imaging::ui::raw_develop::filmstrip::follow_log::lines(fixture.ctx()).join("\n");
+    assert!(
+        last.left() >= room.left() && last.right() <= room.right(),
+        "the raw shown is scrolled into view: {last:?} in {room:?}; the passes:\n{log}"
+    );
 }
 
 /// A raw still on its way stands in with a picture of it: the canvas shows the picture, named by its label, the
