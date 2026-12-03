@@ -428,7 +428,9 @@ impl<'a> RawFilmstrip<'a> {
                             if ui.clip_rect().contains_rect(rect) {
                                 seen_whole = true;
                             } else {
-                                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                                // At once: asked again each pass until the tile is seen, an animated scroll would start
+                                // over every pass and never arrive.
+                                ui.scroll_to_rect_animation(rect, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
                             }
                         }
                         let selected = picks.contains(index);
