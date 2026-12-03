@@ -403,12 +403,34 @@ impl<'a> RawFilmstrip<'a> {
                 follow
             });
             let mut seen_whole = false;
+            let keeps = |index: usize, item: &RawFilmItem| filter.keeps(item.rating) || index == at;
+            let tile_size = |item: &RawFilmItem| {
+                let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);
+                egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad)
+            };
+            // The row sets its own offset to follow: the tiles' widths are known before they are laid out, and a scroll
+            // request made from inside the row never landed (the per-pass log showed it asked every pass, unmoved).
+            let row_offset = (follow && !grid).then(|| {
+                let mut x = 0.0;
+                for (index, item) in items.iter().enumerate().filter(|(index, item)| keeps(*index, item)) {
+                    let width = tile_size(item).x;
+                    if index == at {
+                        return (x + width / 2.0 - ui.available_width() / 2.0).max(0.0);
+                    }
+                    x += width + pad;
+                }
+                0.0
+            });
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
             ui.style_mut().always_scroll_the_only_direction = true;
             let area = if grid {
                 egui::ScrollArea::vertical().id_salt("raw-filmstrip-grid").vertical_scroll_bar_label(words.filmstrip_scroll.as_str())
             } else {
-                egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").horizontal_scroll_bar_label(words.filmstrip_scroll.as_str())
+                let row = egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").horizontal_scroll_bar_label(words.filmstrip_scroll.as_str());
+                match row_offset {
+                    Some(offset) => row.horizontal_scroll_offset(offset),
+                    None => row,
+                }
             };
             area.auto_shrink([false, false]).show(ui, |ui| {
                 let lay = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
@@ -419,10 +441,8 @@ impl<'a> RawFilmstrip<'a> {
                     }
                 };
                 lay(ui, &mut |ui: &mut Ui| {
-                    for (index, item) in items.iter().enumerate().filter(|(index, item)| filter.keeps(item.rating) || *index == at) {
-                        let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);
-                        let size = egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad);
-                        let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    for (index, item) in items.iter().enumerate().filter(|(index, item)| keeps(*index, item)) {
+                        let (rect, response) = ui.allocate_exact_size(tile_size(item), egui::Sense::click());
                         let is_shown = index == at;
                         #[cfg(test)]
                         if is_shown {
@@ -431,7 +451,7 @@ impl<'a> RawFilmstrip<'a> {
                         if is_shown && follow {
                             if ui.clip_rect().contains_rect(rect) {
                                 seen_whole = true;
-                            } else {
+                            } else if grid {
                                 // At once: asked again each pass until the tile is seen, an animated scroll would start
                                 // over every pass and never arrive.
                                 ui.scroll_to_rect_animation(rect, Some(egui::Align::Center), egui::style::ScrollAnimation::none());
@@ -492,30 +512,6 @@ impl<'a> RawFilmstrip<'a> {
     }
 }
 
-/// What the filmstrip did about following the raw shown, pass by pass: for a test that finds it didn't follow.
-#[cfg(test)]
-pub(crate) mod follow_log {
-    /// Where the lines are kept.
-    fn id() -> egui::Id {
-        egui::Id::new("raw-filmstrip-follow-log")
-    }
-
-    /// Notes `line`, keeping the last twenty.
-    pub(crate) fn note(ui: &egui::Ui, line: String) {
-        ui.ctx().data_mut(|d| {
-            let lines = d.get_temp_mut_or_default::<Vec<String>>(id());
-            lines.push(line);
-            let over = lines.len().saturating_sub(20);
-            lines.drain(..over);
-        });
-    }
-
-    /// The lines noted, oldest first.
-    pub(crate) fn lines(ctx: &egui::Context) -> Vec<String> {
-        ctx.data(|d| d.get_temp::<Vec<String>>(id())).unwrap_or_default()
-    }
-}
-
 /// A tile's accessible name: the raw's name, then its rating or rejection and whether it is edited.
 fn tile_name(item: &RawFilmItem, words: &RawDevelopWords) -> String {
     let mut name = item.name.clone();
@@ -557,5 +553,29 @@ fn paint_rating(painter: &egui::Painter, thumb: Rect, rating: i8, line: f32, (co
     for k in 0..rating.max(0) {
         let x = thumb.left() + dot * (2.0 + 3.0 * f32::from(k));
         painter.circle(pos2(x, thumb.bottom() - dot * 2.0), dot, color, egui::Stroke::new(1.0, outline));
+    }
+}
+
+/// What the filmstrip did about following the raw shown, pass by pass: for a test that finds it didn't follow.
+#[cfg(test)]
+pub(crate) mod follow_log {
+    /// Where the lines are kept.
+    fn id() -> egui::Id {
+        egui::Id::unique("raw-filmstrip-follow-log")
+    }
+
+    /// Notes `line`, keeping the last twenty.
+    pub(crate) fn note(ui: &egui::Ui, line: String) {
+        ui.ctx().data_mut(|d| {
+            let lines = d.get_temp_mut_or_default::<Vec<String>>(id());
+            lines.push(line);
+            let over = lines.len().saturating_sub(20);
+            lines.drain(..over);
+        });
+    }
+
+    /// The lines noted, oldest first.
+    pub(crate) fn lines(ctx: &egui::Context) -> Vec<String> {
+        ctx.data(|d| d.get_temp::<Vec<String>>(id())).unwrap_or_default()
     }
 }
