@@ -392,17 +392,17 @@ impl<'a> RawFilmstrip<'a> {
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
             // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
             // the first pass), so a long set's shown tile is never left off the row's end.
-            // A measuring run of the row (the layout sizing it before the real run) leaves the raw it saw unrecorded:
-            // recorded there, the real run would think the raw already followed and never scroll to it.
+            // The follow stays pending until a real run sees the tile whole in the row: a pass that is measured, or
+            // thrown away and run again, can't spend it. Once the tile was seen, the wheel scrolls freely.
             let seen = ui.scope_id().with("raw-filmstrip-shown");
             let measuring = ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx());
             let follow = ui.data_mut(|d| {
-                let last = d.get_temp::<usize>(seen);
-                if !measuring {
-                    d.insert_temp(seen, at);
-                }
-                last != Some(at)
+                let (last, pending) = d.get_temp::<(usize, bool)>(seen).unwrap_or((usize::MAX, true));
+                let follow = pending || last != at;
+                d.insert_temp(seen, (at, follow));
+                follow
             });
+            let mut seen_whole = false;
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
             ui.style_mut().always_scroll_the_only_direction = true;
             let area = if grid {
@@ -425,7 +425,11 @@ impl<'a> RawFilmstrip<'a> {
                         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
                         let is_shown = index == at;
                         if is_shown && follow {
-                            ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                            if ui.clip_rect().contains_rect(rect) {
+                                seen_whole = true;
+                            } else {
+                                ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                            }
                         }
                         let selected = picks.contains(index);
                         let name = tile_name(item, &words);
@@ -470,6 +474,9 @@ impl<'a> RawFilmstrip<'a> {
                     }
                 });
             });
+            if seen_whole && !measuring {
+                ui.data_mut(|d| d.insert_temp(seen, (at, false)));
+            }
             if let Some(index) = picked.filter(|index| *index != at && *index < items.len()) {
                 let name: Arc<str> = Arc::from(words.filmstrip.as_str());
                 let _ = bind.write(cx, &EditEvent::set(Mixed::Same(at), index, name, None));
