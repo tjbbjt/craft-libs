@@ -392,10 +392,15 @@ impl<'a> RawFilmstrip<'a> {
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
             // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
             // the first pass), so a long set's shown tile is never left off the row's end.
+            // A measuring run of the row (the layout sizing it before the real run) leaves the raw it saw unrecorded:
+            // recorded there, the real run would think the raw already followed and never scroll to it.
             let seen = ui.scope_id().with("raw-filmstrip-shown");
+            let measuring = ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx());
             let follow = ui.data_mut(|d| {
                 let last = d.get_temp::<usize>(seen);
-                d.insert_temp(seen, at);
+                if !measuring {
+                    d.insert_temp(seen, at);
+                }
                 last != Some(at)
             });
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
