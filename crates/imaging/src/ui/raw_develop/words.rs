@@ -552,5 +552,17 @@ craft_ui::words! {
         strip_bottom: "rawDevelop.stripBottom" = "Filmstrip Along the Bottom";
         /// The filmstrip down the left of the picture.
         strip_left: "rawDevelop.stripLeft" = "Filmstrip on the Left";
+        /// The filmstrip menu's entry that opens a choice of the sections to copy.
+        copy_some_settings: "rawDevelop.copySomeSettings" = "Copy Some Settings…";
+        /// Copy Some Settings' button that checks every section.
+        check_all: "rawDevelop.checkAll" = "Check All";
+        /// Copy Some Settings' button that unchecks every section.
+        check_none: "rawDevelop.checkNone" = "Check None";
+        /// Copy Some Settings' button that copies the sections checked.
+        copy_some_copy: "rawDevelop.copySomeCopy" = "Copy";
+        /// Copy Some Settings' button that closes it, copying nothing.
+        copy_some_cancel: "rawDevelop.copySomeCancel" = "Cancel";
+        /// The settings column's button that opens the preferences of raws.
+        raw_preferences: "rawDevelop.rawPreferences" = "Raw Preferences…";
     }
 }

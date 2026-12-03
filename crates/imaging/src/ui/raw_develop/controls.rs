@@ -848,7 +848,7 @@ fn develop_section(
 }
 
 /// A develop section's title.
-fn section_title(words: &RawDevelopWords, which: DevelopSection) -> &Label {
+pub(super) fn section_title(words: &RawDevelopWords, which: DevelopSection) -> &Label {
     match which {
         DevelopSection::Basic => &words.section_basic,
         DevelopSection::Curve => &words.section_curve,

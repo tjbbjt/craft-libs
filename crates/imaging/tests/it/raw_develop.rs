@@ -12,8 +12,8 @@ use craft_host::target::ShellInfo;
 use craft_imaging::raw::{Demosaic, MAX_POINT_COLORS, RawDevelopSettings};
 use craft_imaging::scopes::ClippingMask;
 use craft_imaging::ui::raw_develop::{
-    ColorLabel, RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreset, RawPreviewRequest,
-    RawStandIn, RawTarget,
+    ColorLabel, DevelopSection, RawDevelopEvent, RawDevelopOpen, RawDevelopSource, RawDevelopWorkspace, RawFilmItem, RawFinish, RawPreset,
+    RawPreviewRequest, RawStandIn, RawTarget,
 };
 use craft_imaging::ui::scopes::{ScopeFrame, ScopeReadout};
 use craft_imaging::ui::wide_angle::PreviewDone;
@@ -899,8 +899,62 @@ fn the_output_line_shows_over_the_buttons() {
     workspace.set_output_line(Some("sRGB, 16 bits, 400 × 200".into()));
     host.borrow_mut().open(HostedWorkspace::new(workspace, Source::new()));
     fixture.idle(10);
-    assert!(fixture.by_label("sRGB, 16 bits, 400 × 200").is_some(), "the output line shows");
+    let line = fixture.by_label("sRGB, 16 bits, 400 × 200").expect("the output line shows");
     assert!(fixture.by_label("Cancel").is_some(), "beside the buttons");
+    let _ = events(&host);
+    fixture.click(&line).idle(4);
+    assert!(events(&host).iter().any(|e| matches!(e, RawDevelopEvent::Preferences)), "a click on it opens the preferences that set it");
+}
+
+/// Copy Some Settings copies the sections left checked: Paste gives the shown raw those sections' fields and keeps its
+/// others, and asks the app to do the same for the other picked raws.
+#[trial]
+fn copy_some_settings_pastes_the_sections_checked() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    let names = ["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3"];
+    let open = RawDevelopOpen::new(names[0], PixelSize::new(IMAGE[0], IMAGE[1]), RawTarget::OpenRaw, RawDevelopSettings::default())
+        .demosaic(Demosaic::Ahd)
+        .filmstrip(names.into_iter().map(RawFilmItem::new).collect(), 0);
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+    fixture.idle(10);
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    let set = |fixture: &mut Fixture, field: &str, value: serde_json::Value| {
+        host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_json_field(fixture.ctx(), probe, field, value).expect(field);
+        fixture.idle(4);
+    };
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).expect("fields")
+    };
+    set(&mut fixture, "exposure", serde_json::json!(1.0));
+    set(&mut fixture, "sharpenAmount", serde_json::json!(80.0));
+    let tile = fixture.by_label("IMG_0001.CR3").expect("the first tile").center();
+    fixture.frame(vec![pointer::moved(tile)]);
+    fixture.frame(vec![pointer::secondary(tile, true)]);
+    fixture.frame(vec![pointer::secondary(tile, false)]).idle(4);
+    let some = fixture.by_label("Copy Some Settings…").expect("the menu offers Copy Some Settings");
+    fixture.click(&some).idle(4);
+    let tree = fixture.tree();
+    let basic = fixture.by_role(Role::CHECK_BOX).into_iter().find(|target| tree.name_of(target.node) == Some("Basic")).expect("Basic's box");
+    fixture.click(&basic).idle(2);
+    let copy = fixture.by_label("Copy").expect("Copy");
+    fixture.click(&copy).idle(4);
+    set(&mut fixture, "exposure", serde_json::json!(0.0));
+    set(&mut fixture, "sharpenAmount", serde_json::json!(0.0));
+    let select_all = fixture.by_label("Select All").expect("Select All");
+    fixture.click(&select_all).idle(4);
+    let _ = events(&host);
+    let paste = fixture.by_label("Paste Settings").expect("Paste Settings");
+    fixture.click(&paste).idle(4);
+    let pasted = fields(&host);
+    assert_eq!((pasted["exposure"].as_f64(), pasted["sharpenAmount"].as_f64()), (Some(0.0), Some(80.0)), "Detail pasted, Basic kept");
+    let asked = events(&host).into_iter().find_map(|event| match event {
+        RawDevelopEvent::PasteSome { to, sections, .. } => Some((to, sections)),
+        _ => None,
+    });
+    let (to, sections) = asked.expect("the other raws are asked for too");
+    assert!(to == vec![1, 2] && !sections.contains(&DevelopSection::Basic) && sections.contains(&DevelopSection::Detail), "{to:?} {sections:?}");
 }
 
 /// C picks the Crop tool: a drag on the picture draws a crop, one step; Rotate Right turns the raw a quarter, and

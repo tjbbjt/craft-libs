@@ -39,8 +39,9 @@ use craft_behavior::kurbo::Rect as DocRect;
 use craft_behavior::{CancelReason, EditEvent, EditHistory, IconId, Mixed, PixelSize};
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
 use craft_theme::TypeRole;
-use craft_ui::buttons::{Button, IconButton};
+use craft_ui::buttons::{Button, ButtonOutput, IconButton, Link};
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, WheelScheme, ZoomTool};
+use craft_ui::choice::Checkbox;
 use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
 use craft_ui::dialog::{
     DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
@@ -51,6 +52,7 @@ use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
+use craft_ui::popover::Popover;
 use craft_ui::primitives::Checker;
 use craft_ui::runtime::commands::{CommandSet as _, Commands as _, FirePhase};
 use craft_ui::runtime::env::{Env, Label, in_room};
@@ -225,6 +227,19 @@ pub enum RawDevelopEvent {
         to: Vec<usize>,
         /// Their settings from now on.
         settings: Box<RawDevelopSettings>,
+    },
+    /// The settings column's Raw Preferences button, or a click on the output line: the app opens its preferences of
+    /// raws (how they open, what they open as).
+    Preferences,
+    /// Paste Settings after Copy Some Settings: the app gives raws `to` (filmstrip tiles, the shown one not among them)
+    /// the fields of `sections` from `settings`, each keeping its own other settings ([`paste_sections`]).
+    PasteSome {
+        /// The filmstrip tiles to set.
+        to: Vec<usize>,
+        /// The settings copied.
+        settings: Box<RawDevelopSettings>,
+        /// The sections whose fields are pasted.
+        sections: Vec<DevelopSection>,
     },
     /// Save Preset: the app keeps `settings` as the preset `name`, in place of one of that name.
     SavePreset {
@@ -404,6 +419,12 @@ enum Action {
     File(Footer),
     /// The filmstrip moves down the left of the picture (true) or along its bottom.
     StripLeft(bool),
+    /// The app's preferences of raws open.
+    Preferences,
+    /// Copy Some Settings' popover opens, every section checked.
+    CopySome,
+    /// Copy Some Settings copies the sections checked; none checked copies nothing.
+    CopySections(Vec<DevelopSection>),
 }
 
 /// The largest crop of `aspect` (width over height, in pixels; `None` the picture's own) centred in `crop`, held to the
@@ -500,6 +521,10 @@ pub struct RawDevelopWorkspace {
     point_selected: Option<usize>,
     /// The settings Copy Settings kept, for Paste Settings.
     copied: Option<RawDevelopSettings>,
+    /// The sections Copy Some Settings copied; none after Copy Settings, which copies everything.
+    copied_sections: Option<Vec<DevelopSection>>,
+    /// Copy Some Settings' popover is open, with the sections checked in it, in the pane's order.
+    copy_some: Option<[bool; DevelopSection::ALL.len()]>,
     /// The presets the app keeps, and the name being typed for a new one.
     presets: Vec<RawPreset>,
     preset_draft: String,
@@ -591,6 +616,8 @@ impl RawDevelopWorkspace {
             mix_unread: false,
             point_selected: None,
             copied: None,
+            copied_sections: None,
+            copy_some: None,
             presets: Vec::new(),
             preset_draft: String::new(),
             compare: RawCompare::Off,
@@ -1057,12 +1084,23 @@ impl RawDevelopWorkspace {
             return false;
         }
         match which {
-            Footer::Copy => self.copied = Some(self.settings.clone()),
+            Footer::Copy => (self.copied, self.copied_sections) = (Some(self.settings.clone()), None),
             Footer::Paste => {
                 let Some(copied) = self.copied.clone() else { return false };
-                self.apply(copied.clone(), paste);
-                if let Some(event) = self.sync_event(&copied) {
-                    self.queued.push(event);
+                match self.copied_sections.clone() {
+                    None => {
+                        self.apply(copied.clone(), paste);
+                        if let Some(event) = self.sync_event(&copied) {
+                            self.queued.push(event);
+                        }
+                    }
+                    Some(sections) => {
+                        self.apply(paste_sections(&self.settings, &copied, &sections), paste);
+                        let to: Vec<usize> = self.picks.chosen().iter().copied().filter(|at| *at != self.current).collect();
+                        if !to.is_empty() {
+                            self.queued.push(RawDevelopEvent::PasteSome { to, settings: Box::new(copied), sections });
+                        }
+                    }
                 }
             }
             Footer::Sync => match self.sync_event(&self.settings) {
@@ -1405,10 +1443,13 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             .opened(open)
             .command_scope(RawDevelopCommands::SCOPE)
             .buttons(buttons);
-        // What the raws open as, over the buttons, when the app says.
+        // What the raws open as, over the buttons, when the app says: a link to the preferences that set it.
+        let asks = &actions;
         let dialog = match output_line {
             Some(line) => dialog.footer(move |ui, _| {
-                Text::new(line.clone()).role(TypeRole::Caption).show(ui);
+                if clicked(&Link::new(line.clone()).role(TypeRole::Caption).show(ui)) {
+                    asks.borrow_mut().push(Action::Preferences);
+                }
             }),
             None => dialog,
         };
@@ -1428,7 +1469,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let column = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(Env::of(ui).tokens.size.dock.column, ui.available_height()));
                 in_room(ui, column, |ui| {
                     FullWindowSide::new(words.settings.clone()).show(ui, |ui, _| {
-                        // Save and Load Settings, at the column's top.
+                        // Save and Load Settings, and the preferences of raws, at the column's top.
                         Row::new().show(ui, |ui, _| {
                             for (which, icon, word) in
                                 [(Footer::Save, "save", &words.save_settings), (Footer::Load, "folder_open", &words.load_settings)]
@@ -1437,6 +1478,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                 if clicked(&button) {
                                     actions.borrow_mut().push(Action::File(which));
                                 }
+                            }
+                            let prefs =
+                                IconButton::new(IconId::new("settings")).label(words.raw_preferences.clone()).id_salt("raw-preferences").show(ui);
+                            if clicked(&prefs) {
+                                actions.borrow_mut().push(Action::Preferences);
                             }
                         });
                         if standing_in {
@@ -1685,6 +1731,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             grid: w.grid,
                             left: strip_left,
                         };
+                        // Copy Settings' button, for Copy Some Settings' popover to hang from.
+                        let copy_button: RefCell<Option<egui::Response>> = RefCell::new(None);
                         let opener = ui
                             .scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                                 // Copying, pasting and syncing settings across the picked raws, beside the raws (in the
@@ -1696,8 +1744,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
                                         Row::new().show(ui, |ui, _| {
                                             for one in which {
-                                                if settings_button(ui, &words, one, (strip.picked, strip.count, strip.copied)) {
+                                                let button = settings_button(ui, &words, one, (strip.picked, strip.count, strip.copied));
+                                                if clicked(&button) {
                                                     actions.borrow_mut().push(Action::Settings(one));
+                                                }
+                                                if one == Footer::Copy {
+                                                    *copy_button.borrow_mut() = Some(button.response);
                                                 }
                                             }
                                         });
@@ -1721,6 +1773,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             .inner;
                         if let Some(opener) = &opener {
                             actions.borrow_mut().extend(filmstrip_menu(ui, &words, opener, &strip));
+                        }
+                        if let (Some(checks), Some(button)) = (w.copy_some.as_mut(), copy_button.borrow().as_ref())
+                            && let Some(asked) = copy_some_popover(ui, &words, button, checks)
+                        {
+                            actions.borrow_mut().push(asked);
                         }
                         if current != w.current {
                             picked = Some(current);
@@ -2030,6 +2087,14 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::Grid(on) => self.grid = on,
                 Action::File(Footer::Load) => events.push(RawDevelopEvent::LoadSettings),
                 Action::File(_) => events.push(RawDevelopEvent::SaveSettings),
+                Action::Preferences => events.push(RawDevelopEvent::Preferences),
+                Action::CopySome => self.copy_some = Some([true; DevelopSection::ALL.len()]),
+                Action::CopySections(sections) => {
+                    self.copy_some = None;
+                    if !sections.is_empty() {
+                        (self.copied, self.copied_sections) = (Some(self.settings.clone()), Some(sections));
+                    }
+                }
                 Action::StripLeft(left) => {
                     self.strip_left = Some(left);
                     set_saved_value(&ctx, &STRIP_LEFT_KEY, left);
@@ -2507,10 +2572,10 @@ impl RawDevelopWorkspace {
 }
 
 /// One of the buttons beside the filmstrip that copy, paste and sync settings across the picked raws (`picks` of
-/// `count` raws, settings copied or not): true when it was clicked.
-fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picked, count, copied): (usize, usize, bool)) -> bool {
+/// `count` raws, settings copied or not): its output, for whether it was clicked and, for Copy, where it is.
+fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picked, count, copied): (usize, usize, bool)) -> ButtonOutput {
     let (label, enabled, salt) = settings_entry(words, which, (picked, count, copied));
-    clicked(&Button::new(label).id_salt(salt).enabled(enabled).show(ui))
+    Button::new(label).id_salt(salt).enabled(enabled).show(ui)
 }
 
 /// The label, whether it can run, and the id salt of Select All, Copy, Paste or Sync Settings, with `picked` of `count`
@@ -2522,6 +2587,54 @@ fn settings_entry(words: &RawDevelopWords, which: Footer, (picked, count, copied
         Footer::Paste => (words.paste_settings.clone(), copied, "paste-settings"),
         _ => (words.sync_settings.clone(), picked > 1, "sync-settings"),
     }
+}
+
+/// `onto` with the fields of `sections` taken from `copied`, its other settings kept: Paste after Copy Some Settings.
+pub fn paste_sections(onto: &RawDevelopSettings, copied: &RawDevelopSettings, sections: &[DevelopSection]) -> RawDevelopSettings {
+    let mut pasted = onto.clone();
+    for section in sections {
+        // A section's reset puts its fields back to those of the settings it is given: here, the copied ones.
+        section.reset(&mut pasted, copied);
+    }
+    pasted
+}
+
+/// Copy Some Settings' popover, hanging from the Copy Settings button `opener`: a box for each develop section,
+/// Check All and Check None, Copy and Cancel. What was asked: the sections to copy, or none checked to copy nothing.
+/// Closing it any other way (Escape, a press outside) copies nothing either.
+fn copy_some_popover(
+    ui: &mut Ui,
+    words: &RawDevelopWords,
+    opener: &egui::Response,
+    checks: &mut [bool; DevelopSection::ALL.len()],
+) -> Option<Action> {
+    let mut open = true;
+    let mut asked = None;
+    let shown = Popover::new(words.copy_some_settings.clone(), Bind::bound(&mut open)).opened_by(opener).show(ui, |ui, _| {
+        for (check, section) in checks.iter_mut().zip(DevelopSection::ALL) {
+            let _ = Checkbox::new(Bind::bound(check)).label(controls::section_title(words, section).clone()).show(ui);
+        }
+        Row::new().show(ui, |ui, _| {
+            for (all, word, salt) in [(true, &words.check_all, "copy-some-all"), (false, &words.check_none, "copy-some-none")] {
+                if clicked(&Button::new(word.clone()).id_salt(salt).show(ui)) {
+                    *checks = [all; DevelopSection::ALL.len()];
+                }
+            }
+        });
+        Row::new().show(ui, |ui, _| {
+            if clicked(&Button::new(words.copy_some_copy.clone()).id_salt("copy-some-copy").show(ui)) {
+                let chosen = checks.iter().zip(DevelopSection::ALL).filter(|(on, _)| **on).map(|(_, section)| section).collect();
+                asked = Some(Action::CopySections(chosen));
+            }
+            if clicked(&Button::new(words.copy_some_cancel.clone()).id_salt("copy-some-cancel").show(ui)) {
+                asked = Some(Action::CopySections(Vec::new()));
+            }
+        });
+    });
+    if asked.is_none() && (!open || shown.output.closed.is_some()) {
+        asked = Some(Action::CopySections(Vec::new()));
+    }
+    asked
 }
 
 /// What the filmstrip's menu reads: how many raws are picked of how many, whether settings were copied, the filter,
@@ -2546,6 +2659,9 @@ fn filmstrip_menu(ui: &mut Ui, words: &RawDevelopWords, opener: &egui::Response,
             let (label, enabled, _) = settings_entry(words, which, flags);
             if MenuItem::new(label).enabled(enabled).show(ui).ran {
                 asked.push(Action::Settings(which));
+            }
+            if which == Footer::Copy && MenuItem::new(words.copy_some_settings.clone()).show(ui).ran {
+                asked.push(Action::CopySome);
             }
         }
         Divider::horizontal().show(ui);

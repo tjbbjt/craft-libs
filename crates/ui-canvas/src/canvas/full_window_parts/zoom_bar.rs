@@ -19,8 +19,8 @@ use std::sync::Arc;
 /// The select's value for Fit in View.
 const FIT: i64 = 0;
 
-/// The menu's zooms in hundredths of a percent: 12.5 %, 25 %, 50 %, 100 %, 200 %, 400 %.
-const MENU: [i64; 6] = [1250, 2500, 5000, 10000, 20000, 40000];
+/// The menu's zooms in hundredths of a percent: 6.25 % to 1600 %, the thirds among them.
+const MENU: [i64; 12] = [625, 1250, 2500, 3333, 5000, 6667, 10000, 20000, 30000, 40000, 80000, 160000];
 
 /// A zoom in hundredths of a percent, the select's value for it.
 fn hundredths(percent: f64) -> i64 {
@@ -51,8 +51,9 @@ impl Outcome for FullWindowZoomBarOutput {
 /// - **Buttons.** Zoom Out and Zoom In are the [`ViewCommands`] zoom commands: label, chord and tooltip come from the
 ///   command, and each is disabled where a step would not move. The bar belongs inside a [`FullWindowDialog`],
 ///   which is the command scope; outside one the buttons are disabled.
-/// - **Select.** "Zoom": Fit in View, 12.5 %, 25 %, 50 %, 100 %, 200 % and 400 %; a zoom off the menu (stepped to
-///   300 %) is listed as itself in its place among them. A fitted view shows Fit in View.
+/// - **Select.** "Zoom": Fit in View, then 6.25 %, 12.5 %, 25 %, 33.33 %, 50 %, 66.67 %, 100 %, 200 %, 300 %, 400 %,
+///   800 % and 1600 % (a pick past the view's range stops at its end); a zoom off the menu (one a wheel left) is
+///   listed as itself in its place among them. A fitted view shows Fit in View.
 /// - **Progress or note.** While [`progress`](Self::progress) is set, a progress bar (indeterminate for
 ///   `Some(None)`); otherwise the [`note`](Self::note) in the faint shade, caption type, cut with an ellipsis.
 ///
