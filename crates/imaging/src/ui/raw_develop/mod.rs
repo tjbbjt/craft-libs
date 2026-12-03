@@ -40,15 +40,16 @@ use craft_behavior::{CancelReason, EditEvent, EditHistory, IconId, Mixed, PixelS
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
 use craft_theme::TypeRole;
 use craft_ui::buttons::{Button, IconButton};
-use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, ZoomTool};
-use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
+use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, WheelScheme, ZoomTool};
+use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, Sizing, clicked};
 use craft_ui::dialog::{
     DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
     FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
 };
-use craft_ui::display::{Picture, Text};
+use craft_ui::display::{Divider, Picture, Text};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
+use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use craft_ui::primitives::Checker;
 use craft_ui::runtime::commands::{CommandSet as _, Commands as _, FirePhase};
@@ -78,6 +79,8 @@ use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePan
 
 /// The saved slot of the scope's settings, shared by every open of the workspace.
 const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
+/// Where the filmstrip runs: down the left (true) or along the bottom.
+const STRIP_LEFT_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.strip_left");
 
 /// Where the workspace's result goes: the footer's buttons follow it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -397,6 +400,10 @@ enum Action {
     Grid(bool),
     /// Merge the picked raws.
     Merge(MergeKind),
+    /// Save Settings or Load Settings, from the settings column's buttons.
+    File(Footer),
+    /// The filmstrip moves down the left of the picture (true) or along its bottom.
+    StripLeft(bool),
 }
 
 /// The largest crop of `aspect` (width over height, in pixels; `None` the picture's own) centred in `crop`, held to the
@@ -531,6 +538,12 @@ pub struct RawDevelopWorkspace {
     mask_held: Option<RawDevelopSettings>,
     /// The grid view in place of the picture.
     grid: bool,
+    /// The filmstrip runs down the left of the picture instead of along its bottom; read from the saved slot on the
+    /// first pass.
+    strip_left: Option<bool>,
+    /// Passes left in which the panel's edits are dropped after another raw was shown: an edit the last raw's controls
+    /// were still finishing (a typed value committed as the focus left it) belongs to that raw, not to this one.
+    fresh: u8,
     last_done: Option<(Duration, Option<Label>)>,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
@@ -599,6 +612,8 @@ impl RawDevelopWorkspace {
             mask_drag: masking::MaskDrag::default(),
             mask_held: None,
             grid: false,
+            strip_left: None,
+            fresh: 0,
             last_done: None,
             queued: Vec::new(),
             requested: None,
@@ -661,6 +676,7 @@ impl RawDevelopWorkspace {
         self.demosaic = demosaic;
         self.current = current;
         self.picks.keep(current);
+        self.fresh = 2;
         self.stand_in = None;
         self.diagnostic = None;
         self.point_selected = None;
@@ -720,6 +736,12 @@ impl RawDevelopWorkspace {
             self.view = FullWindowView::new();
         }
         self.show_item(current, settings, original, demosaic);
+    }
+
+    /// Whether the picture shows something other than the develop itself: what an Alt-dragged slider acts on, or a
+    /// mask's overlay. A thumbnail taken from the develop then would show that instead of the raw.
+    pub fn shows_a_view(&self) -> bool {
+        self.detail_view.is_some() || (self.pane == RawPane::Masks && self.mask_overlay && self.mask_selected.is_some())
     }
 
     /// How many tiles the filmstrip has.
@@ -1352,6 +1374,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let ctx = ui.ctx().clone();
         let alt = craft_ui::runtime::pointer::mods(&ctx).alt;
         self.open_scope(&ctx, source);
+        if self.strip_left.is_none() {
+            self.strip_left = Some(saved_value(&ctx, &STRIP_LEFT_KEY));
+        }
 
         let name = if self.target == RawTarget::OpenRaw { words.name.clone() } else { words.name_filter.clone() };
         let title: Label = FullWindowTitle::new(name).subject(self.subject.clone()).zoom(self.view.zoom_percent()).label(&env);
@@ -1362,8 +1387,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         if self.target == RawTarget::OpenRaw {
             plan.push((Footer::Finish(RawFinish::Done), finishing(FooterButton::new(words.done.clone(), DialogRole::Other))));
         }
-        plan.push((Footer::Save, FooterButton::new(words.save_settings.clone(), DialogRole::Other).stays_open(true)));
-        plan.push((Footer::Load, FooterButton::new(words.load_settings.clone(), DialogRole::Other).stays_open(true)));
+        // Save and Load Settings are icon buttons at the top of the settings column: in the footer they made the
+        // column as wide as five buttons.
         plan.push((Footer::Cancel, FooterButton::new(common.cancel.clone(), DialogRole::Cancel)));
         let (kinds, buttons): (Vec<Footer>, Vec<FooterButton>) = plan.into_iter().unzip();
 
@@ -1397,7 +1422,22 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let (before, floating_now) = (w.before, w.floating);
                 let (at, has_selection) = (w.hover, source.has_selection());
                 let standing_in = w.stand_in.is_some();
-                FullWindowSide::new(words.settings.clone()).show(ui, |ui, _| {
+                // The settings column is as wide as a dock column whatever it holds: its rows take its width (a slider
+                // runs across it) and a curve or the Color Mixer stays inside it, instead of the column growing to
+                // its widest content and leaving the rows short.
+                let room = ui.available_height();
+                let column = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(Env::of(ui).tokens.size.dock.column, room));
+                let side = FullWindowSide::new(words.settings.clone()).sizing(Sizing::FillWidth).show_at(ui, column, |ui, _| {
+                    // Save and Load Settings, at the column's top.
+                    Row::new().show(ui, |ui, _| {
+                        for (which, icon, word) in [(Footer::Save, "save", &words.save_settings), (Footer::Load, "folder_open", &words.load_settings)]
+                        {
+                            let button = IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-settings-file", icon)).show(ui);
+                            if clicked(&button) {
+                                actions.borrow_mut().push(Action::File(which));
+                            }
+                        }
+                    });
                     if standing_in {
                         ui.disable();
                     }
@@ -1470,6 +1510,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     }
                     w.floating = floating;
                 });
+                ui.advance_cursor_after_rect(side.output.response.rect);
                 // The rail of panes at the column's outer edge, as an icon a pane.
                 let opening = w.target == RawTarget::OpenRaw;
                 FullWindowSide::new(words.rail.clone()).headerless().unscrolled().show(ui, |ui, _| {
@@ -1477,7 +1518,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         (RawPane::Edit, "adjustments", &words.pane_edit, true),
                         (RawPane::Crop, "crop", &words.section_crop, opening),
                         (RawPane::Presets, "bookmark", &words.section_presets, true),
-                        (RawPane::Snapshots, "history", &words.section_snapshots, true),
+                        (RawPane::Snapshots, "clock", &words.section_snapshots, true),
                         (RawPane::Masks, "target", &words.pane_masks, true),
                     ];
                     for (pane, icon, word, shown) in panes {
@@ -1598,7 +1639,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 };
                 let carried = w.sampler_tool.carried();
                 let size = [w.size.width, w.size.height];
-                let navigation = w.navigation;
+                // The wheel over the picture scrolls it up and down, with Ctrl (or ⌘) sideways, and with Alt zooms,
+                // whatever the app's own wheel does over a document.
+                let mut navigation = w.navigation;
+                navigation.wheel = WheelScheme::Scroll;
                 let checkerboard = w.checkerboard;
                 let tool = w.tool;
                 let compare = (w.compare, w.compare_swapped);
@@ -1616,38 +1660,67 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             ScopePanel::run_command(state, command);
                         }
                     }
-                    // The preview above, the filmstrip across the bottom in a row as tall as four controls.
+                    // The preview, and the filmstrip along its bottom in a row as tall as eight controls, or down its left
+                    // in a column as wide as ten.
                     let whole = ui.available_rect_before_wrap();
-                    let strip_height = if show_strip { (ui.spacing().interact_size.y * 4.0).min(whole.height() / 3.0) } else { 0.0 };
-                    let (above, below) = whole.split_top_bottom_at_y(whole.bottom() - strip_height);
+                    let line = ui.spacing().interact_size.y;
+                    let strip_left = w.strip_left.unwrap_or(false);
+                    let (above, below) = match (show_strip, strip_left) {
+                        (false, _) => (whole, egui::Rect::NOTHING),
+                        (true, false) => whole.split_top_bottom_at_y(whole.bottom() - (line * 8.0).min(whole.height() / 3.0)),
+                        (true, true) => {
+                            let (left, right) = whole.split_left_right_at_x(whole.left() + (line * 10.0).min(whole.width() / 3.0));
+                            (right, left)
+                        }
+                    };
                     if show_strip {
                         let has_copied = w.copied.is_some();
                         let filter = w.rating_filter;
-                        ui.scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-                            ui.horizontal_top(|ui| {
+                        let strip = StripState {
+                            picked: picks.chosen().len(),
+                            count: w.filmstrip.len(),
+                            copied: has_copied,
+                            filter,
+                            grid: w.grid,
+                            left: strip_left,
+                        };
+                        let opener = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
                                 // Copying, pasting and syncing settings across the picked raws, beside the raws (in the
-                                // footer they made the settings side as wide as the buttons).
-                                ui.vertical(|ui| {
+                                // footer they made the settings side as wide as the buttons); over them in the column.
+                                let buttons = |ui: &mut Ui| {
                                     if let Some(next) = rating_filter_select(ui, &words, filter) {
                                         actions.borrow_mut().push(Action::Filter(next));
                                     }
                                     for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
                                         Row::new().show(ui, |ui, _| {
                                             for one in which {
-                                                if settings_button(ui, &words, one, (&picks, w.filmstrip.len(), has_copied)) {
+                                                if settings_button(ui, &words, one, (strip.picked, strip.count, strip.copied)) {
                                                     actions.borrow_mut().push(Action::Settings(one));
                                                 }
                                             }
                                         });
                                     }
-                                });
-                                let _ = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current))
-                                    .horizontal(true)
-                                    .picks(&mut picks)
-                                    .filter(filter)
-                                    .show(ui);
-                            });
-                        });
+                                };
+                                let film = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).filter(filter);
+                                if strip_left {
+                                    ui.vertical(|ui| {
+                                        buttons(ui);
+                                        film.column(true).picks(&mut picks).show_with_opener(ui).1
+                                    })
+                                    .inner
+                                } else {
+                                    ui.horizontal_top(|ui| {
+                                        ui.vertical(buttons);
+                                        film.horizontal(true).picks(&mut picks).show_with_opener(ui).1
+                                    })
+                                    .inner
+                                }
+                            })
+                            .inner;
+                        if let Some(opener) = &opener {
+                            actions.borrow_mut().extend(filmstrip_menu(ui, &words, opener, &strip));
+                        }
                         if current != w.current {
                             picked = Some(current);
                         }
@@ -1862,6 +1935,8 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         }
         for action in actions.into_inner() {
             match action {
+                // Just after another raw was shown, an edit is the last raw's controls finishing: it is dropped.
+                Action::Edit(_) if self.fresh > 0 => {}
                 Action::Edit(event) => events.push(self.take_edit(*event, alt)),
                 Action::Auto => self.run_auto(source, Arc::from(words.auto.as_str())),
                 Action::AutoPoint(point) => self.auto_point(source, point, &words),
@@ -1952,6 +2027,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 Action::Brush(brush) => self.brush = brush,
                 Action::Grid(on) => self.grid = on,
+                Action::File(Footer::Load) => events.push(RawDevelopEvent::LoadSettings),
+                Action::File(_) => events.push(RawDevelopEvent::SaveSettings),
+                Action::StripLeft(left) => {
+                    self.strip_left = Some(left);
+                    set_saved_value(&ctx, &STRIP_LEFT_KEY, left);
+                }
                 Action::Merge(kind) => {
                     let from = self.picks.chosen().to_vec();
                     if from.len() > 1 {
@@ -1962,6 +2043,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         }
         events.append(&mut self.queued);
         self.save_scope(&ctx);
+        self.fresh = self.fresh.saturating_sub(1);
 
         let footer = output.picked.and_then(|index| kinds.get(index)).copied();
         match footer {
@@ -2014,6 +2096,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("maskSelected".to_owned(), self.mask_selected.map_or(serde_json::Value::Null, serde_json::Value::from));
             map.insert("maskOverlay".to_owned(), serde_json::Value::Bool(self.mask_overlay));
             map.insert("grid".to_owned(), serde_json::Value::Bool(self.grid));
+            map.insert("stripLeft".to_owned(), serde_json::Value::Bool(self.strip_left.unwrap_or(false)));
             map.insert("asShotKelvin".to_owned(), self.as_shot_kelvin.map_or(serde_json::Value::Null, serde_json::Value::from));
             map.insert("lensStatus".to_owned(), serde_json::Value::from(lens_status_json(&self.lens_status)));
             map.insert("denoiser".to_owned(), serde_json::Value::from(self.denoiser.clone()));
@@ -2171,6 +2254,12 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             "view" => self.set_view(&value),
             "grid" => {
                 self.grid = flag(field, &value)?;
+                Ok(())
+            }
+            "stripLeft" => {
+                let left = flag(field, &value)?;
+                self.strip_left = Some(left);
+                set_saved_value(ctx, &STRIP_LEFT_KEY, left);
                 Ok(())
             }
             "maskOverlay" => {
@@ -2418,14 +2507,97 @@ impl RawDevelopWorkspace {
 
 /// One of the buttons beside the filmstrip that copy, paste and sync settings across the picked raws (`picks` of
 /// `count` raws, settings copied or not): true when it was clicked.
-fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picks, count, copied): (&FilmPicks, usize, bool)) -> bool {
-    let (label, enabled, salt) = match which {
-        Footer::SelectAll => (words.select_all.clone(), picks.chosen().len() < count, "select-all"),
+fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picked, count, copied): (usize, usize, bool)) -> bool {
+    let (label, enabled, salt) = settings_entry(words, which, (picked, count, copied));
+    clicked(&Button::new(label).id_salt(salt).enabled(enabled).show(ui))
+}
+
+/// The label, whether it can run, and the id salt of Select All, Copy, Paste or Sync Settings, with `picked` of `count`
+/// raws picked and settings `copied` or not.
+fn settings_entry(words: &RawDevelopWords, which: Footer, (picked, count, copied): (usize, usize, bool)) -> (Label, bool, &'static str) {
+    match which {
+        Footer::SelectAll => (words.select_all.clone(), picked < count, "select-all"),
         Footer::Copy => (words.copy_settings.clone(), true, "copy-settings"),
         Footer::Paste => (words.paste_settings.clone(), copied, "paste-settings"),
-        _ => (words.sync_settings.clone(), picks.chosen().len() > 1, "sync-settings"),
-    };
-    clicked(&Button::new(label).id_salt(salt).enabled(enabled).show(ui))
+        _ => (words.sync_settings.clone(), picked > 1, "sync-settings"),
+    }
+}
+
+/// What the filmstrip's menu reads: how many raws are picked of how many, whether settings were copied, the filter,
+/// whether the grid shows and whether the filmstrip runs down the left.
+struct StripState {
+    picked: usize,
+    count: usize,
+    copied: bool,
+    filter: RatingFilter,
+    grid: bool,
+    left: bool,
+}
+
+/// The filmstrip's menu, which a right click (or a long touch) on a tile opens, hanging from `opener` (the tiles'
+/// responses as one): what the bottom bar's buttons do, the picked raws' rating, label and rejection, the merges,
+/// the grid, where the filmstrip runs and which raws it shows. What was asked.
+fn filmstrip_menu(ui: &mut Ui, words: &RawDevelopWords, opener: &egui::Response, strip: &StripState) -> Vec<Action> {
+    let mut asked = Vec::new();
+    let flags = (strip.picked, strip.count, strip.copied);
+    let _ = Menu::context(words.filmstrip_menu.clone(), opener).show(ui, |ui, _| {
+        for which in [Footer::SelectAll, Footer::Copy, Footer::Paste, Footer::Sync] {
+            let (label, enabled, _) = settings_entry(words, which, flags);
+            if MenuItem::new(label).enabled(enabled).show(ui).ran {
+                asked.push(Action::Settings(which));
+            }
+        }
+        Divider::horizontal().show(ui);
+        Menu::submenu_row(ui, words.rating_menu.clone(), |ui, _| {
+            if MenuItem::new(words.no_rating.clone()).show(ui).ran {
+                asked.push(Action::Rate(0));
+            }
+            for n in 1..=5i8 {
+                if MenuItem::new(Label::from(words.stars.fill(&[("n", n.to_string().as_str())]))).show(ui).ran {
+                    asked.push(Action::Rate(n));
+                }
+            }
+        });
+        Menu::submenu_row(ui, words.color_label_menu.clone(), |ui, _| {
+            for label in ColorLabel::ALL {
+                if MenuItem::new(label.word(words).clone()).show(ui).ran {
+                    asked.push(Action::Label(label));
+                }
+            }
+        });
+        if MenuItem::new(words.reject.clone()).show(ui).ran {
+            asked.push(Action::Rate(REJECT_TOGGLE));
+        }
+        Divider::horizontal().show(ui);
+        for (kind, word) in [(MergeKind::Hdr, &words.merge_hdr), (MergeKind::Panorama, &words.merge_panorama)] {
+            if MenuItem::new(word.clone()).enabled(strip.picked > 1).show(ui).ran {
+                asked.push(Action::Merge(kind));
+            }
+        }
+        Divider::horizontal().show(ui);
+        if MenuItem::new(words.grid_view.clone()).check(strip.grid).show(ui).ran {
+            asked.push(Action::Grid(!strip.grid));
+        }
+        for (left, word) in [(false, &words.strip_bottom), (true, &words.strip_left)] {
+            if MenuItem::new(word.clone()).radio_mark(strip.left == left).show(ui).ran {
+                asked.push(Action::StripLeft(left));
+            }
+        }
+        Menu::submenu_row(ui, words.filter_menu.clone(), |ui, _| {
+            let mut entries = vec![(RatingFilter::All, words.filter_all.clone())];
+            for n in 1..=5u8 {
+                entries.push((RatingFilter::AtLeast(n), Label::from(words.filter_at_least.fill(&[("n", n.to_string().as_str())]))));
+            }
+            entries.push((RatingFilter::Unrated, words.filter_unrated.clone()));
+            entries.push((RatingFilter::Rejected, words.rejected.clone()));
+            for (filter, word) in entries {
+                if MenuItem::new(word).radio_mark(strip.filter == filter).show(ui).ran {
+                    asked.push(Action::Filter(filter));
+                }
+            }
+        });
+    });
+    asked
 }
 
 /// How the picture before the settings is shown beside the edited one.

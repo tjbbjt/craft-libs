@@ -16,9 +16,9 @@ craft_ui::words! {
         open: "rawDevelop.open" = "Open";
         /// The footer's Done button.
         done: "rawDevelop.done" = "Done";
-        /// The footer's Save Settings button.
+        /// The Save Settings button at the top of the settings column.
         save_settings: "rawDevelop.saveSettings" = "Save Settings…";
-        /// The footer's Load Settings button.
+        /// The Load Settings button at the top of the settings column.
         load_settings: "rawDevelop.loadSettings" = "Load Settings…";
         /// The Before view's name and its history step's name.
         before: "rawDevelop.before" = "Before";
@@ -534,5 +534,23 @@ craft_ui::words! {
         merge_hdr: "rawDevelop.mergeHdr" = "Merge to HDR";
         /// Merges the picked raws into one wider picture.
         merge_panorama: "rawDevelop.mergePanorama" = "Merge to Panorama";
+        /// The menu a right click on the filmstrip opens.
+        filmstrip_menu: "rawDevelop.filmstripMenu" = "Raw files menu";
+        /// The filmstrip menu's submenu of ratings.
+        rating_menu: "rawDevelop.ratingMenu" = "Rating";
+        /// The rating submenu's entry that takes the rating off.
+        no_rating: "rawDevelop.noRating" = "No Rating";
+        /// A rating submenu's entry; `{n}` the stars.
+        stars: template "rawDevelop.stars" = "{n} Stars";
+        /// The filmstrip menu's submenu of colour labels.
+        color_label_menu: "rawDevelop.colorLabelMenu" = "Color Label";
+        /// The filmstrip menu's Reject: the picked raws rejected, or no longer when they all are.
+        reject: "rawDevelop.reject" = "Reject";
+        /// The filmstrip menu's submenu of the filters by rating.
+        filter_menu: "rawDevelop.filterMenu" = "Show Raws";
+        /// The filmstrip along the bottom of the picture.
+        strip_bottom: "rawDevelop.stripBottom" = "Filmstrip Along the Bottom";
+        /// The filmstrip down the left of the picture.
+        strip_left: "rawDevelop.stripLeft" = "Filmstrip on the Left";
     }
 }

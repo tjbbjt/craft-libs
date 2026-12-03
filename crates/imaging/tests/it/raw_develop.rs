@@ -1049,3 +1049,42 @@ fn merge_asks_for_the_picked_raws() {
     let merged = events(&host).into_iter().any(|e| matches!(e, RawDevelopEvent::Merge { from, .. } if from == vec![0, 2]));
     assert!(merged, "the app is asked to merge tiles 0 and 2");
 }
+
+/// The settings column is as wide as a dock column, and a slider of the panel runs across it: the column neither
+/// grows to its widest content nor leaves its rows short.
+#[trial]
+fn the_settings_columns_sliders_run_across_it() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let tree = fixture.tree();
+    let column = fixture.by_role(Role::GROUP).into_iter().find(|target| tree.name_of(target.node) == Some("Settings"));
+    let column = column.expect("the settings column").rect;
+    // The panel's Exposure row comes after the scope's tone zone of the same name.
+    let exposure = fixture.by_role(Role::SLIDER).into_iter().rev().find(|target| tree.name_of(target.node) == Some("Exposure"));
+    let exposure = exposure.expect("the panel's Exposure slider").rect;
+    assert!(column.width() < 1400.0 / 2.0, "the column leaves the picture most of the window: {column:?}");
+    assert!(exposure.width() > column.width() * 0.6, "the slider runs across the column: {exposure:?} in {column:?}");
+}
+
+/// A right click on a tile opens the filmstrip's menu; Filmstrip on the Left moves the filmstrip down the left of
+/// the picture, as a column taller than it is wide.
+#[trial]
+fn the_filmstrip_menu_moves_the_filmstrip_to_the_left() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
+    fixture.idle(10);
+    let below = fixture.by_label("Raw files").expect("the filmstrip").rect;
+    assert!(below.width() > below.height(), "the filmstrip starts along the bottom: {below:?}");
+    let tile = fixture.by_label("IMG_0001.CR3").expect("the first tile").center();
+    fixture.frame(vec![pointer::moved(tile)]);
+    fixture.frame(vec![pointer::secondary(tile, true)]);
+    fixture.frame(vec![pointer::secondary(tile, false)]).idle(4);
+    let left = fixture.by_label("Filmstrip on the Left").expect("the menu offers the filmstrip on the left");
+    fixture.click(&left).idle(6);
+    let strip = fixture.by_label("Raw files").expect("the filmstrip").rect;
+    let canvas = fixture.by_role(Role::CANVAS).into_iter().next().expect("the picture").rect;
+    assert!(strip.height() > strip.width() && strip.right() <= canvas.left() + 1.0, "the filmstrip runs down the left: {strip:?}, {canvas:?}");
+}

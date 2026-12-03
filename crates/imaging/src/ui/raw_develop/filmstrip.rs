@@ -78,7 +78,7 @@ impl ColorLabel {
     }
 
     /// The label's word, after a tile's name.
-    fn word(self, words: &RawDevelopWords) -> &craft_ui::runtime::env::Label {
+    pub(super) fn word(self, words: &RawDevelopWords) -> &craft_ui::runtime::env::Label {
         match self {
             Self::Red => &words.label_red,
             Self::Yellow => &words.label_yellow,
@@ -274,14 +274,17 @@ impl ItemSource<usize> for Order<'_> {}
 
 /// The raws' tiles, shown for more than one raw: the edited dot and the current frame. A one-column grid at the start
 /// edge, or with [`Self::horizontal`] one row of tiles across the space it is given (under the preview), scrolling
-/// sideways. A click on a tile writes its index to `current`; in the row, with [`Self::picks`], ⌘ or Ctrl and Shift
-/// clicks pick several raws ([`FilmPicks`]).
+/// sideways, or with [`Self::column`] one column of them down the space it is given (beside the preview), scrolling up
+/// and down. A click on a tile writes its index to `current`; in the row and the column, with [`Self::picks`], ⌘ or
+/// Ctrl and Shift clicks pick several raws ([`FilmPicks`]). The scroll bar of the row and the column always shows, in
+/// the text colour on the darkest background, so a long set reads as one that scrolls.
 #[must_use = "show the filmstrip with `show`"]
 #[derive(Pattern)]
 pub struct RawFilmstrip<'a> {
     items: &'a [RawFilmItem],
     current: Bind<'a, usize>,
     horizontal: bool,
+    column: bool,
     grid: bool,
     picks: Option<&'a mut FilmPicks>,
     filter: RatingFilter,
@@ -290,12 +293,19 @@ pub struct RawFilmstrip<'a> {
 impl<'a> RawFilmstrip<'a> {
     /// The filmstrip over `items` with `current` picked.
     pub fn new(items: &'a [RawFilmItem], current: Bind<'a, usize>) -> Self {
-        Self { items, current, horizontal: false, grid: false, picks: None, filter: RatingFilter::All }
+        Self { items, current, horizontal: false, column: false, grid: false, picks: None, filter: RatingFilter::All }
     }
 
     /// One row of tiles, as tall as the space given, instead of a column.
     pub fn horizontal(mut self, horizontal: bool) -> Self {
         self.horizontal = horizontal;
+        self
+    }
+
+    /// One column of tiles, as wide as the space given, each picture across its width: the filmstrip on the left of
+    /// the picture.
+    pub fn column(mut self, column: bool) -> Self {
+        self.column = column;
         self
     }
 
@@ -322,7 +332,13 @@ impl<'a> RawFilmstrip<'a> {
 
     /// Draws the tiles.
     pub fn show(self, ui: &mut Ui) -> Response {
-        if self.horizontal {
+        self.show_with_opener(ui).0
+    }
+
+    /// Draws the tiles; with them, in the row, the column and the grid, the tiles' responses as one, for a context
+    /// menu to hang from: a right click (or a long touch) on any tile opens it.
+    pub fn show_with_opener(self, ui: &mut Ui) -> (Response, Option<Response>) {
+        if self.horizontal || self.column {
             return self.show_row(ui);
         }
         let Self { items, mut current, .. } = self;
@@ -365,14 +381,15 @@ impl<'a> RawFilmstrip<'a> {
                 let _ = bind.write(cx, &EditEvent::set(Mixed::Same(at), index, name, None));
             }
         });
-        shown.output
+        (shown.output, None)
     }
 
-    /// The tiles in one row, each as tall as the row: the picture at its own aspect, the name under it, the edited
-    /// dot on it, the picked ones filled and the current one framed. Each tile is a selectable control named by its
-    /// raw, selected while picked.
-    fn show_row(self, ui: &mut Ui) -> Response {
-        let Self { items, mut current, picks, filter, grid, .. } = self;
+    /// The tiles in one row, each as tall as the row (or in one column, each as wide as it): the picture at its own
+    /// aspect, the name under it, the edited dot on it, the picked ones filled and the current one framed. Each tile
+    /// is a selectable control named by its raw, selected while picked.
+    fn show_row(self, ui: &mut Ui) -> (Response, Option<Response>) {
+        let Self { items, mut current, picks, filter, grid, column, .. } = self;
+        let column = column && !grid;
         let mut own = FilmPicks::default();
         let picks = picks.unwrap_or(&mut own);
         let words = Env::of(ui).words::<RawDevelopWords>();
@@ -381,14 +398,31 @@ impl<'a> RawFilmstrip<'a> {
             let at = bind.read(cx).and_then(|held| held.same().copied()).unwrap_or(0);
             picks.keep(at);
             let mut picked = None;
+            // The tiles' responses as one, for the menu.
+            let mut opener: Option<Response> = None;
             let pad = ui.spacing().item_spacing.x;
             let name_height = ui.text_style_height(&egui::TextStyle::Small);
-            // The row's scroll bar gets its own room under the tiles (the theme's bars float over what they scroll,
-            // and here they hid the names).
+            // The scroll bar gets its own room beside the tiles (the theme's bars float over what they scroll, and
+            // here they hid the names), and always shows: the handle in the text colour on the darkest background, a
+            // half a name's line wide, so a long set reads at a glance as one that scrolls.
+            ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                floating: false,
+                bar_width: (name_height / 2.0).max(ui.spacing().scroll.bar_width),
+                foreground_color: true,
+                dormant_background_opacity: 1.0,
+                active_background_opacity: 1.0,
+                interact_background_opacity: 1.0,
+                dormant_handle_opacity: 1.0,
+                active_handle_opacity: 1.0,
+                interact_handle_opacity: 1.0,
+                ..egui::style::ScrollStyle::solid()
+            };
             let scroll = &ui.spacing().scroll;
             let bar = scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
-            // In the grid every tile is as tall as eleven lines of names; in the row, as tall as the row.
+            // In the grid every tile is as tall as eleven lines of names; in the row, as tall as the row; in the
+            // column, as wide as the column.
             let height = if grid { name_height * 11.0 } else { (ui.available_height() - bar).max(name_height * 4.0) };
+            let width = (ui.available_width() - bar).max(name_height * 4.0);
             let thumb_height = (height - name_height - 3.0 * pad).max(name_height);
             // The raw shown is scrolled into view when it changes (a pick, the app showing another, or
             // the first pass), so a long set's shown tile is never left off the row's end.
@@ -406,27 +440,48 @@ impl<'a> RawFilmstrip<'a> {
             let keeps = |index: usize, item: &RawFilmItem| filter.keeps(item.rating) || index == at;
             let tile_size = |item: &RawFilmItem| {
                 let aspect = item.picture.map_or(1.5, |p| p.size.x / p.size.y.max(1.0)).clamp(0.5, 3.0);
-                egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad)
+                if column {
+                    let thumb_width = width - 2.0 * pad;
+                    egui::vec2(width, thumb_width / aspect + name_height + 3.0 * pad)
+                } else {
+                    egui::vec2(thumb_height * aspect + 2.0 * pad, height - pad)
+                }
             };
-            // The row sets its own offset to follow: the tiles' widths are known before they are laid out, and a scroll
-            // request made from inside the row never landed. An offset past the row's end is held at the end.
+            // The row (or the column) sets its own offset to follow: the tiles' sizes are known before they are laid
+            // out, and a scroll request made from inside the row never landed. An offset past the end is held at the
+            // end.
+            let along = |size: egui::Vec2| if column { size.y } else { size.x };
+            let room = if column { ui.available_height() } else { ui.available_width() };
             let row_offset = (follow && !grid).then(|| {
                 let mut x = 0.0;
                 for (index, item) in items.iter().enumerate().filter(|(index, item)| keeps(*index, item)) {
-                    let width = tile_size(item).x;
+                    let length = along(tile_size(item));
                     if index == at {
-                        return (x + width / 2.0 - ui.available_width() / 2.0).max(0.0);
+                        return (x + length / 2.0 - room / 2.0).max(0.0);
                     }
-                    x += width + pad;
+                    x += length + pad;
                 }
                 0.0
             });
             // The mouse wheel scrolls the row sideways, without Shift: it scrolls no other way.
             ui.style_mut().always_scroll_the_only_direction = true;
+            let visible = egui::scroll_area::ScrollBarVisibility::AlwaysVisible;
             let area = if grid {
                 egui::ScrollArea::vertical().id_salt("raw-filmstrip-grid").vertical_scroll_bar_label(words.filmstrip_scroll.as_str())
+            } else if column {
+                let down = egui::ScrollArea::vertical()
+                    .id_salt("raw-filmstrip-column")
+                    .vertical_scroll_bar_label(words.filmstrip_scroll.as_str())
+                    .scroll_bar_visibility(visible);
+                match row_offset {
+                    Some(offset) => down.vertical_scroll_offset(offset),
+                    None => down,
+                }
             } else {
-                let row = egui::ScrollArea::horizontal().id_salt("raw-filmstrip-row").horizontal_scroll_bar_label(words.filmstrip_scroll.as_str());
+                let row = egui::ScrollArea::horizontal()
+                    .id_salt("raw-filmstrip-row")
+                    .horizontal_scroll_bar_label(words.filmstrip_scroll.as_str())
+                    .scroll_bar_visibility(visible);
                 match row_offset {
                     Some(offset) => row.horizontal_scroll_offset(offset),
                     None => row,
@@ -436,6 +491,8 @@ impl<'a> RawFilmstrip<'a> {
                 let lay = |ui: &mut Ui, add: &mut dyn FnMut(&mut Ui)| {
                     if grid {
                         ui.horizontal_wrapped(add);
+                    } else if column {
+                        ui.vertical(add);
                     } else {
                         ui.horizontal(add);
                     }
@@ -465,7 +522,10 @@ impl<'a> RawFilmstrip<'a> {
                             if is_shown || response.has_focus() {
                                 painter.rect_stroke(rect.shrink(1.0), visuals.corner_radius, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
                             }
-                            let thumb = Rect::from_min_size(rect.min + egui::vec2(pad, pad), egui::vec2(rect.width() - 2.0 * pad, thumb_height));
+                            let thumb = Rect::from_min_size(
+                                rect.min + egui::vec2(pad, pad),
+                                egui::vec2(rect.width() - 2.0 * pad, (rect.height() - name_height - 3.0 * pad).max(name_height)),
+                            );
                             if let Some(picture) = item.picture {
                                 painter.image(picture.id, thumb, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
                             }
@@ -493,6 +553,15 @@ impl<'a> RawFilmstrip<'a> {
                             let modifiers = ui.input(|input| input.modifiers);
                             picked = Some(picks.click(index, modifiers, at, items.len()));
                         }
+                        // A right click on a tile picks it first, as a plain click would, unless it is picked already:
+                        // the menu then acts on it (or on the picks it is one of).
+                        if response.secondary_clicked() && !picks.contains(index) {
+                            picked = Some(picks.click(index, egui::Modifiers::NONE, at, items.len()));
+                        }
+                        opener = Some(match opener.take() {
+                            Some(all) => all.union(response),
+                            None => response,
+                        });
                     }
                 });
             });
@@ -503,8 +572,9 @@ impl<'a> RawFilmstrip<'a> {
                 let name: Arc<str> = Arc::from(words.filmstrip.as_str());
                 let _ = bind.write(cx, &EditEvent::set(Mixed::Same(at), index, name, None));
             }
+            opener
         });
-        shown.output
+        (shown.output, shown.inner.flatten())
     }
 }
 
