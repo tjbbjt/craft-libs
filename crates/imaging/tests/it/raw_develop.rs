@@ -320,6 +320,16 @@ fn raw_develop_switches_raws_and_finishes_with_each_footer_button() {
     assert_eq!(finish(&host), Some(RawFinish::Ok));
 }
 
+/// Runs the filmstrip menu's item `item`, opened by a right click on the tile `tile`.
+fn strip_menu(fixture: &mut Fixture, tile: &str, item: &str) {
+    let at = fixture.by_label(tile).unwrap_or_else(|| panic!("the tile {tile}")).center();
+    fixture.frame(vec![pointer::moved(at)]);
+    fixture.frame(vec![pointer::secondary(at, true)]);
+    fixture.frame(vec![pointer::secondary(at, false)]).idle(4);
+    let row = fixture.by_label(item).unwrap_or_else(|| panic!("the menu offers {item}"));
+    fixture.click(&row).idle(4);
+}
+
 fn events(host: &Rc<RefCell<DialogHost>>) -> Vec<RawDevelopEvent> {
     host.borrow_mut().get_mut::<Hosted>().map(Hosted::take_events).unwrap_or_default()
 }
@@ -397,6 +407,16 @@ fn a_long_filmstrip_follows_the_raw_shown_and_scrolls_with_the_wheel() {
         .demosaic(Demosaic::Ahd)
         .filmstrip(names.iter().map(RawFilmItem::new).collect(), 0);
     host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
+    fixture.idle(10);
+    // Along the bottom of the picture, as a row.
+    let probe = Source::new();
+    let probe: &dyn RawDevelopSource = &*probe;
+    host.borrow_mut()
+        .get_mut::<Hosted>()
+        .expect("open")
+        .workspace_mut()
+        .set_json_field(fixture.ctx(), probe, "stripLeft", serde_json::json!(false))
+        .expect("stripLeft");
     fixture.idle(10);
     // The row's room: the filmstrip's own area, named for assistive technology.
     let room = fixture.by_label("Raw files").expect("the filmstrip").rect;
@@ -642,7 +662,9 @@ fn the_shots_settings_show_under_the_histogram() {
     workspace.set_shot_info(Some("ISO 200, 24 mm, f/4, 1/250 s".into()));
     host.borrow_mut().open(HostedWorkspace::new(workspace, Source::new()));
     fixture.idle(10);
-    assert!(fixture.by_label("ISO 200, 24 mm, f/4, 1/250 s").is_some());
+    for part in ["ISO 200", "24 mm", "f/4", "1/250 s"] {
+        assert!(fixture.by_label(part).is_some(), "{part} shows");
+    }
 }
 
 /// A number key rates the picked raws and X rejects them: the tile shows it and its name says it, and the app is told.
@@ -765,8 +787,8 @@ fn presets_apply_save_and_delete() {
     assert_eq!(names, vec!["Plain".to_owned()], "the list keeps the saved preset and drops the deleted one");
 }
 
-/// The buttons that copy, paste and sync settings across several raws sit beside the filmstrip: the footer, and with
-/// it the settings side, is as wide with a set of raws as with one.
+/// The footer runs across the whole window under the picture and the settings column: a set of raws leaves it as it
+/// is with one, and copying, pasting and syncing settings are the filmstrip menu's, not buttons of their own.
 #[trial]
 fn a_set_of_raws_leaves_the_footer_as_wide_as_one_raw() {
     let open_left = |names: &[&str]| {
@@ -783,9 +805,8 @@ fn a_set_of_raws_leaves_the_footer_as_wide_as_one_raw() {
     };
     let (one, none) = open_left(&["IMG_0001.CR3"]);
     let (set, sync) = open_left(&["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3"]);
-    assert!(none.is_none(), "one raw has nothing to sync");
-    assert!(sync.is_some_and(|rect| rect.right() < set), "Sync Settings is beside the filmstrip, not in the footer");
-    assert!((one - set).abs() < 1.0, "the footer starts where it did with one raw: {one} and {set}");
+    assert!(none.is_none() && sync.is_none(), "Sync Settings is in the filmstrip's menu");
+    assert!((one - set).abs() < 1.0, "the footer is as it is with one raw: {one} and {set}");
 }
 
 /// Select All picks every raw, and Sync Settings gives the other picked raws the shown raw's settings.
@@ -800,12 +821,10 @@ fn select_all_and_sync_give_the_other_raws_the_shown_ones_settings() {
         .filmstrip(names.into_iter().map(RawFilmItem::new).collect(), 0);
     host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open), Source::new()));
     fixture.idle(10);
-    let select_all = fixture.by_label("Select All").expect("Select All");
-    fixture.click(&select_all).idle(4);
+    strip_menu(&mut fixture, "IMG_0001.CR3", "Select All");
     assert_eq!(picked(&host), vec![0, 1, 2], "Select All picks every raw");
     let _ = events(&host);
-    let sync = fixture.by_label("Sync Settings").expect("Sync Settings");
-    fixture.click(&sync).idle(4);
+    strip_menu(&mut fixture, "IMG_0001.CR3", "Sync Settings");
     let synced = events(&host).into_iter().find_map(|event| match event {
         RawDevelopEvent::Sync { to, settings } => Some((to, *settings)),
         _ => None,
@@ -936,25 +955,23 @@ fn copy_some_settings_pastes_the_sections_checked() {
     let some = fixture.by_label("Copy Some Settings…").expect("the menu offers Copy Some Settings");
     fixture.click(&some).idle(4);
     let tree = fixture.tree();
-    let basic = fixture.by_role(Role::CHECK_BOX).into_iter().find(|target| tree.name_of(target.node) == Some("Basic")).expect("Basic's box");
-    fixture.click(&basic).idle(2);
+    let light = fixture.by_role(Role::CHECK_BOX).into_iter().find(|target| tree.name_of(target.node) == Some("Light")).expect("Light's box");
+    fixture.click(&light).idle(2);
     let copy = fixture.by_label("Copy").expect("Copy");
     fixture.click(&copy).idle(4);
     set(&mut fixture, "exposure", serde_json::json!(0.0));
     set(&mut fixture, "sharpenAmount", serde_json::json!(0.0));
-    let select_all = fixture.by_label("Select All").expect("Select All");
-    fixture.click(&select_all).idle(4);
+    strip_menu(&mut fixture, "IMG_0001.CR3", "Select All");
     let _ = events(&host);
-    let paste = fixture.by_label("Paste Settings").expect("Paste Settings");
-    fixture.click(&paste).idle(4);
+    strip_menu(&mut fixture, "IMG_0001.CR3", "Paste Settings");
     let pasted = fields(&host);
-    assert_eq!((pasted["exposure"].as_f64(), pasted["sharpenAmount"].as_f64()), (Some(0.0), Some(80.0)), "Detail pasted, Basic kept");
+    assert_eq!((pasted["exposure"].as_f64(), pasted["sharpenAmount"].as_f64()), (Some(0.0), Some(80.0)), "Detail pasted, Light kept");
     let asked = events(&host).into_iter().find_map(|event| match event {
         RawDevelopEvent::PasteSome { to, sections, .. } => Some((to, sections)),
         _ => None,
     });
     let (to, sections) = asked.expect("the other raws are asked for too");
-    assert!(to == vec![1, 2] && !sections.contains(&DevelopSection::Basic) && sections.contains(&DevelopSection::Detail), "{to:?} {sections:?}");
+    assert!(to == vec![1, 2] && !sections.contains(&DevelopSection::Light) && sections.contains(&DevelopSection::Detail), "{to:?} {sections:?}");
 }
 
 /// C picks the Crop tool: a drag on the picture draws a crop, one step; Rotate Right turns the raw a quarter, and
@@ -1014,14 +1031,14 @@ fn a_sections_reset_and_eye_act_on_its_settings_only() {
     };
     set(&mut fixture, "exposure", serde_json::json!(1.0));
     set(&mut fixture, "sharpenAmount", serde_json::json!(80.0));
-    let eye = fixture.by_label("Hide Basic in the Picture").expect("Basic's eye");
+    let eye = fixture.by_label("Hide Light in the Picture").expect("Light's eye");
     fixture.click(&eye).idle(4);
     let hidden = fields(&host);
-    assert_eq!((hidden["hidden"].clone(), hidden["exposure"].as_f64()), (serde_json::json!(["basic"]), Some(1.0)), "hidden, and kept");
-    let reset = fixture.by_label("Reset Basic").expect("Basic's Reset");
+    assert_eq!((hidden["hidden"].clone(), hidden["exposure"].as_f64()), (serde_json::json!(["light"]), Some(1.0)), "hidden, and kept");
+    let reset = fixture.by_label("Reset Light").expect("Light's Reset");
     fixture.click(&reset).idle(4);
     let back = fields(&host);
-    assert_eq!((back["exposure"].as_f64(), back["sharpenAmount"].as_f64()), (Some(0.0), Some(80.0)), "Basic only");
+    assert_eq!((back["exposure"].as_f64(), back["sharpenAmount"].as_f64()), (Some(0.0), Some(80.0)), "Light only");
     focus_canvas(&mut fixture);
     fixture.key(Key::Z, Modifiers::COMMAND).idle(4);
     assert_eq!(fields(&host)["exposure"].as_f64(), Some(1.0), "in one step");
@@ -1121,27 +1138,24 @@ fn the_settings_columns_sliders_run_across_it() {
     assert!(column.width() < 1400.0 / 2.0, "the column leaves the picture most of the window: {column:?}");
     assert!(exposure.width() > column.width() * 0.6, "the slider runs across the column: {exposure:?} in {column:?}");
     assert!(exposure.right() <= column.right() + 1.0, "the slider ends inside the column: {exposure:?} in {column:?}");
-    let reset = fixture.by_label("Reset Basic").expect("Basic's Reset").rect;
+    let reset = fixture.by_label("Reset Light").expect("Light's Reset").rect;
     assert!(reset.right() <= column.right() + 1.0, "a section's Reset is not cut off: {reset:?} in {column:?}");
 }
 
-/// A right click on a tile opens the filmstrip's menu; Filmstrip on the Left moves the filmstrip down the left of
-/// the picture, as a column taller than it is wide.
+/// The filmstrip runs down the left of the picture at first, as a column taller than it is wide; a right click on a
+/// tile opens its menu, where Filmstrip Along the Bottom moves it under the picture, as a row.
 #[trial]
-fn the_filmstrip_menu_moves_the_filmstrip_to_the_left() {
+fn the_filmstrip_menu_moves_the_filmstrip_to_the_bottom() {
     let host = Rc::new(RefCell::new(DialogHost::new()));
     let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
     host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw)), Source::new()));
     fixture.idle(10);
-    let below = fixture.by_label("Raw files").expect("the filmstrip").rect;
-    assert!(below.width() > below.height(), "the filmstrip starts along the bottom: {below:?}");
-    let tile = fixture.by_label("IMG_0001.CR3").expect("the first tile").center();
-    fixture.frame(vec![pointer::moved(tile)]);
-    fixture.frame(vec![pointer::secondary(tile, true)]);
-    fixture.frame(vec![pointer::secondary(tile, false)]).idle(4);
-    let left = fixture.by_label("Filmstrip on the Left").expect("the menu offers the filmstrip on the left");
-    fixture.click(&left).idle(6);
+    let canvas = |fixture: &Fixture| fixture.by_role(Role::CANVAS).into_iter().next().expect("the picture").rect;
+    let left = fixture.by_label("Raw files").expect("the filmstrip").rect;
+    assert!(left.height() > left.width() && left.right() <= canvas(&fixture).left() + 1.0, "the filmstrip starts down the left: {left:?}");
+    strip_menu(&mut fixture, "IMG_0001.CR3", "Filmstrip Along the Bottom");
+    fixture.idle(6);
     let strip = fixture.by_label("Raw files").expect("the filmstrip").rect;
-    let canvas = fixture.by_role(Role::CANVAS).into_iter().next().expect("the picture").rect;
-    assert!(strip.height() > strip.width() && strip.right() <= canvas.left() + 1.0, "the filmstrip runs down the left: {strip:?}, {canvas:?}");
+    let picture = canvas(&fixture);
+    assert!(strip.width() > strip.height() && strip.top() >= picture.bottom() - 1.0, "the filmstrip runs along the bottom: {strip:?}, {picture:?}");
 }

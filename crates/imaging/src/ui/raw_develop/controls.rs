@@ -301,10 +301,10 @@ pub(super) const LIGHT: &[Slider] = &[
 const COLOR_TEMPERATURE: &[Slider] =
     &[slider!(temperature, -100.0, 100.0, 1.0, Some(temperature_stops)), slider!(tint, -100.0, 100.0, 1.0, Some(tint_stops))];
 
-/// Vibrance and Saturation, last in Basic.
+/// Vibrance and Saturation, last in Color.
 const PRESENCE: &[Slider] = &[slider!(vibrance, -100.0, 100.0), slider!(saturation, -100.0, 100.0)];
 
-/// Texture, Clarity and Dehaze, after the tone rows in Basic.
+/// Texture, Clarity and Dehaze, first in Effects.
 const EFFECTS: &[Slider] = &[slider!(texture, -100.0, 100.0), slider!(clarity, -100.0, 100.0), slider!(dehaze, -100.0, 100.0)];
 
 const VIGNETTE: &[Slider] = &[
@@ -493,7 +493,7 @@ impl<'p> Rows<'p> {
         self.pass.brush = Some(brush);
     }
 
-    /// Basic's Profile: the look the picture starts from, and its Amount.
+    /// The Profile under the pane's header: the look the picture starts from, and its Amount.
     fn look(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         let entries: Vec<Entry<LookProfile>> = LookProfile::ALL.into_iter().map(|p| Entry::new(p, look_word(words, p).clone())).collect();
         let events = Select::new(words.profile.clone(), Bind::given(self.base.look.profile), &entries).id_salt("look-profile").show(ui).events;
@@ -535,11 +535,14 @@ impl<'p> Rows<'p> {
         self.table(ui, words, OPTICS_HAND);
     }
 
-    /// Glow and Lens Blur, in Effects.
-    fn glow_and_blur(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
+    /// Glow, last in Effects.
+    fn glow(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         Text::new(words.glow.clone()).role(TypeRole::Label).show(ui);
         self.table(ui, words, GLOW);
-        Text::new(words.lens_blur.clone()).role(TypeRole::Label).show(ui);
+    }
+
+    /// The Lens Blur section: the blur's amounts, then where the focus is, and Pick Focus for a point.
+    fn lens_blur(&mut self, ui: &mut Ui, words: &RawDevelopWords) {
         self.table(ui, words, LENS_BLUR);
         let entries = [Entry::new(BlurFocus::Subject, words.focus_subject.clone()), Entry::new(BlurFocus::Point, words.focus_point.clone())];
         let events = Select::new(words.focus.clone(), Bind::given(self.base.lens_blur.focus), &entries).id_salt("blur-focus").show(ui).events;
@@ -852,13 +855,15 @@ fn develop_section(
 /// A develop section's title.
 pub(super) fn section_title(words: &RawDevelopWords, which: DevelopSection) -> &Label {
     match which {
-        DevelopSection::Basic => &words.section_basic,
+        DevelopSection::Light => &words.section_light,
+        DevelopSection::Color => &words.section_color,
+        DevelopSection::Effects => &words.section_effects,
         DevelopSection::Curve => &words.section_curve,
-        DevelopSection::Detail => &words.section_detail,
         DevelopSection::ColorMixer => &words.section_color_mixer,
         DevelopSection::ColorGrading => &words.section_color_grading,
+        DevelopSection::Detail => &words.section_detail,
         DevelopSection::Optics => &words.section_optics,
-        DevelopSection::Effects => &words.section_effects,
+        DevelopSection::LensBlur => &words.lens_blur,
         DevelopSection::Calibration => &words.section_calibration,
     }
 }
@@ -980,26 +985,30 @@ impl<'a> RawDevelopPanel<'a> {
                 rows.crop(ui, &words, size);
             }
             if pane == RawPane::Edit {
+                // The pane's header, then the profile the picture starts from, then the sections in Camera Raw's
+                // order, each with its eye and Reset: Light and Color open, the others closed until opened.
                 rows.edit_header(ui, &words);
+                rows.look(ui, &words);
                 let eye = |section: DevelopSection| hidden.contains(&section);
-                develop_section(ui, &mut rows, &words, DevelopSection::Basic, eye(DevelopSection::Basic), true, |ui, rows| {
-                    rows.look(ui, &words);
+                develop_section(ui, &mut rows, &words, DevelopSection::Light, eye(DevelopSection::Light), true, |ui, rows| {
+                    rows.table(ui, &words, LIGHT);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::Color, eye(DevelopSection::Color), true, |ui, rows| {
                     rows.white_balance(ui, &words, as_shot_kelvin);
                     rows.table(ui, &words, COLOR_TEMPERATURE);
-                    rows.table(ui, &words, LIGHT);
-                    rows.table(ui, &words, EFFECTS);
                     rows.table(ui, &words, PRESENCE);
+                });
+                develop_section(ui, &mut rows, &words, DevelopSection::Effects, eye(DevelopSection::Effects), false, |ui, rows| {
+                    rows.table(ui, &words, EFFECTS);
+                    rows.vignette_style(ui, &words);
+                    rows.table(ui, &words, VIGNETTE);
+                    rows.table(ui, &words, GRAIN);
+                    rows.glow(ui, &words);
                 });
                 develop_section(ui, &mut rows, &words, DevelopSection::Curve, eye(DevelopSection::Curve), false, |ui, rows| {
                     rows.curve(ui, &words.section_curve);
                     rows.table(ui, &words, CURVE_REGIONS);
                     rows.splits(ui, &words);
-                });
-                develop_section(ui, &mut rows, &words, DevelopSection::Detail, eye(DevelopSection::Detail), false, |ui, rows| {
-                    if let Some(current) = demosaic {
-                        rows.demosaic(ui, &words, current, denoiser.as_deref());
-                    }
-                    rows.table(ui, &words, DETAIL);
                 });
                 develop_section(ui, &mut rows, &words, DevelopSection::ColorMixer, eye(DevelopSection::ColorMixer), false, |ui, rows| {
                     mixer::color_mixer(ui, rows, &words, point_selected);
@@ -1007,14 +1016,17 @@ impl<'a> RawDevelopPanel<'a> {
                 develop_section(ui, &mut rows, &words, DevelopSection::ColorGrading, eye(DevelopSection::ColorGrading), false, |ui, rows| {
                     mixer::color_grading(ui, rows, &words);
                 });
+                develop_section(ui, &mut rows, &words, DevelopSection::Detail, eye(DevelopSection::Detail), false, |ui, rows| {
+                    if let Some(current) = demosaic {
+                        rows.demosaic(ui, &words, current, denoiser.as_deref());
+                    }
+                    rows.table(ui, &words, DETAIL);
+                });
                 develop_section(ui, &mut rows, &words, DevelopSection::Optics, eye(DevelopSection::Optics), false, |ui, rows| {
                     rows.optics(ui, &words, &lens_status);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::Effects, eye(DevelopSection::Effects), false, |ui, rows| {
-                    rows.vignette_style(ui, &words);
-                    rows.table(ui, &words, VIGNETTE);
-                    rows.table(ui, &words, GRAIN);
-                    rows.glow_and_blur(ui, &words);
+                develop_section(ui, &mut rows, &words, DevelopSection::LensBlur, eye(DevelopSection::LensBlur), false, |ui, rows| {
+                    rows.lens_blur(ui, &words);
                 });
                 develop_section(ui, &mut rows, &words, DevelopSection::Calibration, eye(DevelopSection::Calibration), false, |ui, rows| {
                     rows.calibration(ui, &words);

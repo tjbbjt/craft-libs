@@ -142,8 +142,25 @@ craft_ui::words! {
         pane_edit: "rawDevelop.paneEdit" = "Edit";
         /// The black and white toggle in the Edit pane's header, short.
         black_and_white_short: "rawDevelop.blackAndWhiteShort" = "B&W";
-        /// The Basic section: white balance, tone and presence.
+        /// The title of the section that held white balance, tone and presence before Light, Color and Effects split it.
         section_basic: "rawDevelop.sectionBasic" = "Basic";
+        /// The title bar's title while several raws are open: the raw shown, its place and the count.
+        title_position: template "rawDevelop.titlePosition" = "{name} ({n} of {count})";
+        /// The bar under the picture: Fit, with the zoom the fitted picture shows at.
+        fit_zoom: template "rawDevelop.fitZoom" = "Fit ({zoom})";
+        /// The bar under the picture: Fit, while the picture is zoomed.
+        fit: "rawDevelop.fit" = "Fit";
+        /// The bar under the picture: the menu of zooms beside 100%.
+        zoom_menu: "rawDevelop.zoomMenu" = "Zoom";
+        /// The bar under the picture: the filmstrip's button (a click shows or hides it, a hold or right click opens
+        /// its menu).
+        filmstrip_button: "rawDevelop.filmstripButton" = "Filmstrip";
+        /// The rail's Zoom tool.
+        tool_zoom: "rawDevelop.toolZoom" = "Zoom Tool";
+        /// The rail's Hand tool.
+        tool_hand: "rawDevelop.toolHand" = "Hand Tool";
+        /// The rail's Color Sampler tool.
+        tool_sampler: "rawDevelop.toolSampler" = "Color Sampler Tool";
         /// A section's Reset, by the section's title.
         reset_section: template "rawDevelop.resetSection" = "Reset {section}";
         /// A section's eye, on: leaves its settings out of the picture.
@@ -360,7 +377,7 @@ craft_ui::words! {
         primary_green: "rawDevelop.primaryGreen" = "Green";
         /// The blue primary.
         primary_blue: "rawDevelop.primaryBlue" = "Blue";
-        /// Basic's Profile select.
+        /// The Profile select under the Edit pane's header.
         profile: "rawDevelop.profile" = "Profile";
         /// The profile's Amount.
         look_amount: "rawDevelop.lookAmount" = "Amount";

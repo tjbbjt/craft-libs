@@ -21,18 +21,31 @@ type LeadingFn<'a> = Box<dyn FnMut(&mut Ui) + 'a>;
 #[must_use = "pass the footer to `FullWindowDialog::side_footer`"]
 pub struct SideFooter<'a> {
     top: bool,
+    across: bool,
     leading: Option<LeadingFn<'a>>,
 }
 
 impl<'a> SideFooter<'a> {
     /// The footer at the bottom of the side columns, under their content.
     pub fn bottom() -> Self {
-        SideFooter { top: false, leading: None }
+        SideFooter { top: false, across: false, leading: None }
+    }
+
+    /// The footer across the dialog's whole foot, under the canvas and the side columns alike, which end above it: a
+    /// workspace whose footer line (RAW Develop's output line) and buttons span the window. The dialog's footer
+    /// content stands at the start of the buttons' line; the leading slot is not used.
+    pub fn across() -> Self {
+        SideFooter { top: false, across: true, leading: None }
+    }
+
+    /// Whether the footer runs across the dialog's whole foot ([`across`](Self::across)).
+    pub(crate) fn is_across(&self) -> bool {
+        self.across
     }
 
     /// The footer at the top of the side columns, above their content (Filter Gallery).
     pub fn top() -> Self {
-        SideFooter { top: true, leading: None }
+        SideFooter { top: true, across: false, leading: None }
     }
 
     /// Shows `add` at the reading start of the footer row, the buttons at its end: Select and Mask's and
@@ -44,7 +57,13 @@ impl<'a> SideFooter<'a> {
 
     /// Where the footer region sits.
     pub(crate) fn place(&self) -> FooterPlace {
-        if self.top { FooterPlace::EndTop } else { FooterPlace::EndBottom }
+        if self.across {
+            FooterPlace::Across
+        } else if self.top {
+            FooterPlace::EndTop
+        } else {
+            FooterPlace::EndBottom
+        }
     }
 
     /// Shows the footer row across the footer region: the leading slot at the reading start and `rest` (the dialog's

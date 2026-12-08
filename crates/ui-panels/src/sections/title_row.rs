@@ -255,6 +255,10 @@ pub struct TitleRow<'a> {
     /// shows its edge at rest. A dialog's title row frames its close action.
     #[prop]
     framed_actions: bool,
+    /// Whether the title sits in the middle of the room the lead and the action parts leave, as a window's title
+    /// does, instead of at its start. A row with a note or a subtitle keeps the title at the start.
+    #[prop]
+    centered: bool,
     actions: Vec<HeaderAction>,
     commands: Vec<HeaderCommand>,
     taken: Option<HeaderAction>,
@@ -291,6 +295,7 @@ impl<'a> TitleRow<'a> {
             lead: Lead::None,
             gate_mixed: false,
             framed_actions: false,
+            centered: false,
             actions: Vec::new(),
             commands: Vec::new(),
             taken: None,
@@ -376,6 +381,11 @@ impl<'a> TitleRow<'a> {
             let (title, rest) = band.take_start(title);
             let (_, rest) = rest.take_start(cx.gap());
             return Placed { icon, handle, title, note: Some(rest.rect()), subtitle };
+        }
+        if self.centered && subtitle.is_none() && title < band.rect().width() {
+            let room = band.rect();
+            let title = Rect::from_center_size(room.center(), Vec2::new(title, room.height()));
+            return Placed { icon, handle, title, note: None, subtitle };
         }
         Placed { icon, handle, title: band.rect(), note: None, subtitle }
     }

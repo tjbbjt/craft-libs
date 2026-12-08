@@ -13,7 +13,7 @@ use crate::runtime::env::Label;
 use crate::runtime::focus::{EnterRule, FocusPolicy, Initial};
 use crate::runtime::overlay::CloseReason;
 use crate::runtime::windows::{WindowHost, WindowSpec};
-use crate::sections::FooterButton;
+use crate::sections::{FooterButton, HeaderCommand};
 use crate::style::{ComponentStyle, StyleCx, SurfaceKind};
 use craft_behavior::{Metrics, Sense};
 use egui::{Ui, UiBuilder, Vec2, vec2};
@@ -88,6 +88,10 @@ pub struct FullWindowDialog<'a> {
     buttons: Vec<FooterButton>,
     sides: Option<SidesFn<'a>>,
     side_footer: SideFooter<'a>,
+    /// Icon commands at the end of the title row, before its close action.
+    title_commands: Vec<HeaderCommand>,
+    /// Whether the title sits in the middle of the title row.
+    centered_title: bool,
     /// Whether the title row has a close action.
     #[prop]
     closable: bool,
@@ -118,6 +122,8 @@ impl<'a> FullWindowDialog<'a> {
             buttons: Vec::new(),
             sides: None,
             side_footer: SideFooter::bottom(),
+            title_commands: Vec::new(),
+            centered_title: false,
             closable: false,
             closed: None,
             picked: None,
@@ -215,16 +221,41 @@ impl<'a> FullWindowDialog<'a> {
     /// sits among them.
     #[must_use]
     pub fn sides(mut self, content: impl FnMut(&mut Ui, &mut BodyCx<'_>) + 'a) -> Self {
-        self.props = self.props.end(EndRegion::new().full_height(true).rule(true));
         self.sides = Some(Box::new(content));
-        self.place_footer()
+        self.place_end().place_footer()
+    }
+
+    /// Icon commands at the end of the title row, in reading order, before its close action: a workspace's window
+    /// actions (RAW Develop's Preferences and Full Window). Each is an icon button bound to its command, which the
+    /// dialog's command scope delivers to the body.
+    #[must_use]
+    pub fn title_commands(mut self, commands: impl IntoIterator<Item = HeaderCommand>) -> Self {
+        self.title_commands = commands.into_iter().collect();
+        self
+    }
+
+    /// The title in the middle of the title row, as a window's title bar shows it, instead of at its start.
+    #[must_use]
+    pub fn centered_title(mut self, centered: bool) -> Self {
+        self.centered_title = centered;
+        self
     }
 
     /// Where the footer sits among the side columns, and its leading slot; a dialog without side columns ignores it.
     #[must_use]
     pub fn side_footer(mut self, footer: SideFooter<'a>) -> Self {
         self.side_footer = footer;
-        self.place_footer()
+        self.place_end().place_footer()
+    }
+
+    /// The side columns' region: as high as the dialog under the title row, unless the footer runs across the whole
+    /// foot ([`SideFooter::across`]), when the columns end above it.
+    fn place_end(mut self) -> Self {
+        if self.sides.is_some() {
+            let full = !self.side_footer.is_across();
+            self.props = self.props.end(EndRegion::new().full_height(full).rule(true));
+        }
+        self
     }
 
     /// The footer region: among the side columns when there are any, else across the dialog's foot.
@@ -287,8 +318,9 @@ impl Container for FullWindowDialog<'_> {
         // The dialog covers the window's top, where macOS draws the traffic lights over the content: the title row
         // starts clear of them, as the shell's title bar does.
         let mut room = ui.available_rect_before_wrap();
+        let (commands, centered) = (&self.title_commands[..], self.centered_title);
         let Some(lights) = WindowHost::of(ui.ctx()).lights_room().filter(|lights| lights.intersects(room)) else {
-            frame::header(ui, cx, frame::close_action(self.closable), None, None);
+            frame::header_with(ui, cx, frame::close_action(self.closable), (None, None), (commands, centered));
             return;
         };
         if lights.center().x < room.center().x {
@@ -297,7 +329,9 @@ impl Container for FullWindowDialog<'_> {
             room.max.x = lights.min.x.max(room.min.x);
         }
         let closable = self.closable;
-        ui.scope_builder(UiBuilder::new().max_rect(room).layout(*ui.layout()), |ui| frame::header(ui, cx, frame::close_action(closable), None, None));
+        ui.scope_builder(UiBuilder::new().max_rect(room).layout(*ui.layout()), |ui| {
+            frame::header_with(ui, cx, frame::close_action(closable), (None, None), (commands, centered));
+        });
     }
 
     fn end(&mut self, ui: &mut Ui, cx: &mut BodyCx<'_>) {
@@ -310,7 +344,7 @@ impl Container for FullWindowDialog<'_> {
         let enter = self.focus_mut().enter == EnterRule::Submit;
         let (content, buttons) = (&mut self.footer, &self.buttons);
         let (picked, guard, on_pick, settle) = (&mut self.picked, &mut self.guard, &mut self.on_pick, &mut self.settle);
-        if self.sides.is_some() {
+        if self.sides.is_some() && !self.side_footer.is_across() {
             self.side_footer.show(ui, |ui| {
                 let host = frame::FooterHost { picked: &mut *picked, guard: &mut *guard, on_pick: &mut *on_pick, settle: &mut *settle };
                 frame::footer(ui, cx, content, buttons, enter, host);

@@ -10,7 +10,7 @@ use crate::contract::{NoValue, Outcome};
 use crate::primitives::IconSpec;
 use crate::runtime::env::Label;
 use crate::runtime::overlay::CloseReason;
-use crate::sections::{DialogRole, FooterBar, FooterButton, HeaderAction, HeaderStrength, TitleRow};
+use crate::sections::{DialogRole, FooterBar, FooterButton, HeaderAction, HeaderCommand, HeaderStrength, TitleRow};
 use crate::style::Ink;
 use crate::style::{ComponentStyle, StyleCx, SurfaceKind};
 use craft_behavior::{Metrics, Sense};
@@ -142,7 +142,25 @@ pub struct FooterHost<'s, 'a> {
 /// close action.
 #[doc(hidden)]
 pub fn header(ui: &mut Ui, cx: &mut BodyCx<'_>, actions: &[HeaderAction], note: Option<&Label>, icon: Option<&craft_behavior::IconId>) {
-    let mut row = TitleRow::new(cx.label()).strength(HeaderStrength::Heading).level(TITLE_LEVEL).framed_actions(true);
+    header_with(ui, cx, actions, (note, icon), (&[], false));
+}
+
+/// [`header`], with icon `commands` before the actions and the title `centered` in the room they leave: a full-window
+/// workspace's title bar.
+#[doc(hidden)]
+pub fn header_with(
+    ui: &mut Ui,
+    cx: &mut BodyCx<'_>,
+    actions: &[HeaderAction],
+    (note, icon): (Option<&Label>, Option<&craft_behavior::IconId>),
+    (commands, centered): (&[HeaderCommand], bool),
+) {
+    let mut row = TitleRow::new(cx.label())
+        .strength(HeaderStrength::Heading)
+        .level(TITLE_LEVEL)
+        .framed_actions(true)
+        .centered(centered)
+        .commands(commands.iter().cloned());
     if let Some(icon) = icon {
         row = row.icon(IconSpec::svg(icon.clone())).icon_ink(Ink::Accent);
     }

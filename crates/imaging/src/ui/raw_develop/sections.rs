@@ -8,39 +8,55 @@ use crate::raw::RawDevelopSettings;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum DevelopSection {
-    /// White balance, tone and presence.
-    Basic,
+    /// Exposure, Contrast, Highlights, Shadows, Whites and Blacks.
+    Light,
+    /// White balance, Vibrance and Saturation, and the profile the picture starts from.
+    Color,
+    /// Texture, Clarity and Dehaze, the vignette, grain and Glow.
+    Effects,
     /// The tone curves.
     Curve,
-    /// Sharpening and noise reduction.
-    Detail,
     /// The colour bands, Point Color, and the black and white mix.
     ColorMixer,
     /// The grading wheels.
     ColorGrading,
+    /// Sharpening and noise reduction.
+    Detail,
     /// The lens's corrections.
     Optics,
-    /// Vignette, grain, Glow and Lens Blur.
-    Effects,
+    /// The lens blur and its focus.
+    LensBlur,
     /// The camera calibration.
     Calibration,
 }
 
 impl DevelopSection {
     /// Every section, in the pane's order.
-    pub const ALL: [Self; 8] =
-        [Self::Basic, Self::Curve, Self::Detail, Self::ColorMixer, Self::ColorGrading, Self::Optics, Self::Effects, Self::Calibration];
+    pub const ALL: [Self; 10] = [
+        Self::Light,
+        Self::Color,
+        Self::Effects,
+        Self::Curve,
+        Self::ColorMixer,
+        Self::ColorGrading,
+        Self::Detail,
+        Self::Optics,
+        Self::LensBlur,
+        Self::Calibration,
+    ];
 
     /// The section's name, as the automation surface writes it and its open state is remembered under.
     pub fn name(self) -> &'static str {
         match self {
-            Self::Basic => "basic",
+            Self::Light => "light",
+            Self::Color => "color",
+            Self::Effects => "effects",
             Self::Curve => "curve",
-            Self::Detail => "detail",
             Self::ColorMixer => "colorMixer",
             Self::ColorGrading => "colorGrading",
+            Self::Detail => "detail",
             Self::Optics => "optics",
-            Self::Effects => "effects",
+            Self::LensBlur => "lensBlur",
             Self::Calibration => "calibration",
         }
     }
@@ -53,12 +69,20 @@ impl DevelopSection {
     /// Puts the section's fields of `s` back to those of `d`, leaving every other.
     pub fn reset(self, s: &mut RawDevelopSettings, d: &RawDevelopSettings) {
         match self {
-            Self::Basic => {
-                (s.temperature, s.tint) = (d.temperature, d.tint);
+            Self::Light => {
                 (s.exposure, s.contrast, s.highlights, s.shadows, s.whites, s.blacks) =
                     (d.exposure, d.contrast, d.highlights, d.shadows, d.whites, d.blacks);
-                (s.texture, s.clarity, s.dehaze, s.vibrance, s.saturation) = (d.texture, d.clarity, d.dehaze, d.vibrance, d.saturation);
+            }
+            Self::Color => {
+                (s.temperature, s.tint, s.vibrance, s.saturation) = (d.temperature, d.tint, d.vibrance, d.saturation);
                 s.look = d.look;
+            }
+            Self::Effects => {
+                (s.texture, s.clarity, s.dehaze) = (d.texture, d.clarity, d.dehaze);
+                (s.vignette_amount, s.vignette_midpoint, s.vignette_roundness) = (d.vignette_amount, d.vignette_midpoint, d.vignette_roundness);
+                (s.vignette_feather, s.vignette_highlights, s.vignette_style) = (d.vignette_feather, d.vignette_highlights, d.vignette_style);
+                (s.grain_amount, s.grain_size, s.grain_roughness) = (d.grain_amount, d.grain_size, d.grain_roughness);
+                s.glow = d.glow;
             }
             Self::Curve => {
                 (s.curve_highlights, s.curve_lights, s.curve_darks, s.curve_shadows) =
@@ -69,13 +93,6 @@ impl DevelopSection {
                 s.point_curve_green.clone_from(&d.point_curve_green);
                 s.point_curve_blue.clone_from(&d.point_curve_blue);
             }
-            Self::Detail => {
-                (s.sharpen_amount, s.sharpen_radius, s.sharpen_detail, s.sharpen_masking) =
-                    (d.sharpen_amount, d.sharpen_radius, d.sharpen_detail, d.sharpen_masking);
-                (s.noise_luminance, s.noise_luminance_detail, s.noise_luminance_contrast) =
-                    (d.noise_luminance, d.noise_luminance_detail, d.noise_luminance_contrast);
-                (s.noise_color, s.noise_color_detail, s.noise_color_smoothness) = (d.noise_color, d.noise_color_detail, d.noise_color_smoothness);
-            }
             Self::ColorMixer => {
                 (s.hsl_hue, s.hsl_sat, s.hsl_lum, s.gray_mix) = (d.hsl_hue, d.hsl_sat, d.hsl_lum, d.gray_mix);
                 s.point_colors.clone_from(&d.point_colors);
@@ -85,13 +102,15 @@ impl DevelopSection {
                     (d.grade_shadows, d.grade_midtones, d.grade_highlights, d.grade_global);
                 (s.grade_blending, s.grade_balance) = (d.grade_blending, d.grade_balance);
             }
-            Self::Optics => s.lens.clone_from(&d.lens),
-            Self::Effects => {
-                (s.vignette_amount, s.vignette_midpoint, s.vignette_roundness) = (d.vignette_amount, d.vignette_midpoint, d.vignette_roundness);
-                (s.vignette_feather, s.vignette_highlights, s.vignette_style) = (d.vignette_feather, d.vignette_highlights, d.vignette_style);
-                (s.grain_amount, s.grain_size, s.grain_roughness) = (d.grain_amount, d.grain_size, d.grain_roughness);
-                (s.glow, s.lens_blur) = (d.glow, d.lens_blur);
+            Self::Detail => {
+                (s.sharpen_amount, s.sharpen_radius, s.sharpen_detail, s.sharpen_masking) =
+                    (d.sharpen_amount, d.sharpen_radius, d.sharpen_detail, d.sharpen_masking);
+                (s.noise_luminance, s.noise_luminance_detail, s.noise_luminance_contrast) =
+                    (d.noise_luminance, d.noise_luminance_detail, d.noise_luminance_contrast);
+                (s.noise_color, s.noise_color_detail, s.noise_color_smoothness) = (d.noise_color, d.noise_color_detail, d.noise_color_smoothness);
             }
+            Self::Optics => s.lens.clone_from(&d.lens),
+            Self::LensBlur => s.lens_blur = d.lens_blur,
             Self::Calibration => {
                 (s.shadow_tint, s.calibration_hue, s.calibration_sat) = (d.shadow_tint, d.calibration_hue, d.calibration_sat);
             }
@@ -129,7 +148,7 @@ pub(crate) mod tests {
         (s.exposure, s.sharpen_amount, s.hsl_sat[2], s.grain_amount) = (1.0, 80.0, 30.0, 20.0);
         let defaults = RawDevelopSettings::default();
         let mut reset = s.clone();
-        DevelopSection::Basic.reset(&mut reset, &defaults);
+        DevelopSection::Light.reset(&mut reset, &defaults);
         assert_eq!((reset.exposure, reset.sharpen_amount, reset.hsl_sat[2], reset.grain_amount), (0.0, 80.0, 30.0, 20.0));
         assert!(!DevelopSection::Detail.at_rest(&s, &defaults) && DevelopSection::Calibration.at_rest(&s, &defaults));
         let shown = without_hidden(&s, &[DevelopSection::ColorMixer, DevelopSection::Effects]);

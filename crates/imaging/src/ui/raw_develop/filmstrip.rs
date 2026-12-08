@@ -430,9 +430,17 @@ impl<'a> RawFilmstrip<'a> {
             // thrown away and run again, can't spend it. Once the tile was seen, the wheel scrolls freely.
             let seen = ui.scope_id().with("raw-filmstrip-shown");
             let measuring = ui.is_sizing_pass() || craft_ui::runtime::measure::active(ui.ctx());
+            // The user's own scroll (a press on the strip or its bar, or the wheel over it) ends a follow still
+            // pending: while the tiles' pictures arrive and resize them, a pending follow set the offset each pass
+            // and the bar jumped back under the pointer. A raw shown since is followed again.
+            let room_rect = ui.available_rect_before_wrap();
+            let user_scrolls = ui.input(|input| {
+                let over = input.pointer.hover_pos().is_some_and(|at| room_rect.contains(at));
+                over && (input.pointer.primary_down() || input.events.iter().any(|event| matches!(event, egui::Event::MouseWheel { .. })))
+            });
             let follow = ui.data_mut(|d| {
                 let (last, pending) = d.get_temp::<(usize, bool)>(seen).unwrap_or((usize::MAX, true));
-                let follow = pending || last != at;
+                let follow = (pending && !user_scrolls) || last != at;
                 d.insert_temp(seen, (at, follow));
                 follow
             });

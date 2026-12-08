@@ -76,4 +76,10 @@ pub enum RawDevelopCommands {
     /// The zoom tool.
     #[command(modal = "in_dialogs", label = "Zoom Tool", default = "Z")]
     Zoom,
+    /// The app's preferences of raws, from the title bar's gear.
+    #[command(modal = "in_dialogs", label = "Raw Preferences…")]
+    Preferences,
+    /// The workspace's window fills the screen, or goes back to its size.
+    #[command(modal = "in_dialogs", label = "Full Window")]
+    FullWindow,
 }

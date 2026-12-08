@@ -1,10 +1,12 @@
 //! The RAW Develop workspace: a full-window editor of the Camera Raw settings over the app's develop.
 //!
-//! [`RawDevelopWorkspace`] is a [`FullWindowWorkspace`] the app opens as a `HostedWorkspace`. The window has the
-//! filmstrip across the bottom while several raws are being opened, the preview canvas with its zoom bar, and at the
-//! end edge the scope ([`RawScopeStrip`], or [`RawFloatingScope`] while it floats) over the [`RawDevelopPanel`]. The
-//! app's [`RawDevelopSource`] develops the preview; the workspace keeps the settings, their history, the scope's state
-//! and the color samplers.
+//! [`RawDevelopWorkspace`] is a [`FullWindowWorkspace`] the app opens as a `HostedWorkspace`. The window has a title
+//! bar naming the raw shown (Preferences and Full Window at its end); the filmstrip down the left while several raws
+//! are being opened (or along the bottom of the picture); the preview canvas with the bar under it (Fit, the zoom
+//! menu, the filmstrip's button and Filter, the stars and Reject, Before and After); at the end edge the scope
+//! ([`RawScopeStrip`], or [`RawFloatingScope`] while it floats) over the [`RawDevelopPanel`], and the rail of panes
+//! and tools; and a footer across the window with the output line and the buttons. The app's [`RawDevelopSource`]
+//! develops the preview; the workspace keeps the settings, their history, the scope's state and the color samplers.
 //!
 //! Files: `mod.rs` the workspace, `source.rs` the app's side, `filmstrip.rs` the raw tiles, `commands.rs` the keys,
 //! `words.rs` the words of the workspace and of the components below, `controls.rs` the panel, `mixer.rs` the Color
@@ -40,28 +42,28 @@ use craft_behavior::{CancelReason, EditEvent, EditHistory, IconId, Mixed, PixelS
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
 use craft_host::target::WindowChrome;
 use craft_theme::TypeRole;
-use craft_ui::buttons::{Button, ButtonOutput, IconButton, Link};
+use craft_ui::buttons::{Button, IconButton, Link};
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, WheelScheme, ZoomTool};
 use craft_ui::choice::Checkbox;
-use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, Show as _, ShowContainer as _, clicked};
+use craft_ui::contract::{Bind, Entry, Pattern, Props as _, Remember as _, RowAlign, Show as _, ShowContainer as _, Trigger, clicked};
 use craft_ui::dialog::{
-    DialogResult, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
-    FullWindowWorkspace, FullWindowZoomBar, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
+    DialogResult, DialogWords, FieldRefusal, FullWindowCanvas, FullWindowDialog, FullWindowSide, FullWindowStatus, FullWindowTitle, FullWindowView,
+    FullWindowWorkspace, SideFooter, WorkspaceCx, WorkspacePass, serde_fields, set_serde_field,
 };
-use craft_ui::display::{Divider, Picture, Text};
+use craft_ui::display::{Divider, Elide, Picture, Progress, Shade, Text};
 use craft_ui::layout_components::{Row, Stack};
 use craft_ui::list::ThumbAspect;
 use craft_ui::menu::{Menu, MenuItem};
 use craft_ui::pickers::Select;
 use craft_ui::popover::Popover;
-use craft_ui::primitives::Checker;
-use craft_ui::runtime::commands::{CommandSet as _, Commands as _, FirePhase};
+use craft_ui::primitives::{Checker, IconSpec};
+use craft_ui::runtime::commands::{CommandSet as _, CommandState, Commands as _, FirePhase};
 use craft_ui::runtime::env::{Env, Label, in_room};
 use craft_ui::runtime::memory::{SaveKey, saved_value, set_saved_value};
 use craft_ui::runtime::pending::Pending;
 use craft_ui::runtime::windows::WindowSpec;
 use craft_ui::runtime::words::CommonWords;
-use craft_ui::sections::{DialogRole, FooterButton};
+use craft_ui::sections::{DialogRole, FooterButton, HeaderCommand};
 use egui::{Context, Id, Ui};
 
 pub use commands::RawDevelopCommands;
@@ -82,8 +84,14 @@ use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePan
 
 /// The saved slot of the scope's settings, shared by every open of the workspace.
 const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
-/// Where the filmstrip runs: down the left (true) or along the bottom.
-const STRIP_LEFT_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.strip_left");
+/// Where the filmstrip runs: along the bottom (true) or down the left, as the workspace opens by default.
+const STRIP_BOTTOM_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.strip_bottom");
+
+/// The filmstrip's column down the left of the picture: a tile 200 points wide and its scroll bar.
+const STRIP_COLUMN: f32 = 214.0;
+
+/// The filmstrip's row along the bottom of the picture: a tile 150 points tall and its scroll bar.
+const STRIP_ROW: f32 = 166.0;
 
 /// Where the workspace's result goes: the footer's buttons follow it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -416,10 +424,14 @@ enum Action {
     Grid(bool),
     /// Merge the picked raws.
     Merge(MergeKind),
-    /// Save Settings or Load Settings, from the settings column's buttons.
+    /// Save Settings or Load Settings, from the Presets pane's buttons.
     File(Footer),
     /// The filmstrip moves down the left of the picture (true) or along its bottom.
     StripLeft(bool),
+    /// The filmstrip's button hides the filmstrip (true) or shows it again.
+    StripHidden(bool),
+    /// A tool of the rail: Zoom, Hand or Color Sampler.
+    Tool(RawTool),
     /// The app's preferences of raws open.
     Preferences,
     /// Copy Some Settings' popover opens, every section checked.
@@ -567,6 +579,8 @@ pub struct RawDevelopWorkspace {
     /// The filmstrip runs down the left of the picture instead of along its bottom; read from the saved slot on the
     /// first pass.
     strip_left: Option<bool>,
+    /// The filmstrip's button hid the filmstrip.
+    strip_hidden: bool,
     /// Passes left in which the panel's edits are dropped after another raw was shown: an edit the last raw's controls
     /// were still finishing (a typed value committed as the focus left it) belongs to that raw, not to this one.
     fresh: u8,
@@ -641,6 +655,7 @@ impl RawDevelopWorkspace {
             mask_held: None,
             grid: false,
             strip_left: None,
+            strip_hidden: false,
             fresh: 0,
             last_done: None,
             queued: Vec::new(),
@@ -1415,11 +1430,20 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let alt = craft_ui::runtime::pointer::mods(&ctx).alt;
         self.open_scope(&ctx, source);
         if self.strip_left.is_none() {
-            self.strip_left = Some(saved_value(&ctx, &STRIP_LEFT_KEY));
+            self.strip_left = Some(!saved_value::<bool>(&ctx, &STRIP_BOTTOM_KEY));
         }
 
-        let name = if self.target == RawTarget::OpenRaw { words.name.clone() } else { words.name_filter.clone() };
-        let title: Label = FullWindowTitle::new(name).subject(self.subject.clone()).zoom(self.view.zoom_percent()).label(&env);
+        // The title bar names the raw shown, and its place among several; a filter's names the filter and its layer.
+        let shown_name = self.filmstrip.get(self.current).map_or(self.subject.as_str(), |item| item.name.as_str());
+        let title: Label = match self.target {
+            RawTarget::OpenRaw if self.filmstrip.len() > 1 => Label::from(words.title_position.fill(&[
+                ("name", shown_name),
+                ("n", (self.current + 1).to_string().as_str()),
+                ("count", self.filmstrip.len().to_string().as_str()),
+            ])),
+            RawTarget::OpenRaw => Label::from(self.subject.clone()),
+            RawTarget::Filter | RawTarget::SmartFilter => FullWindowTitle::new(words.name_filter.clone()).subject(self.subject.clone()).label(&env),
+        };
         // A held OK files its answer for the app and keeps the workspace open until the app answers; the buttons that finish wait meanwhile.
         let finishing = |button: FooterButton| button.stays_open(hold_ok).enabled(!ok_waits);
         let mut plan =
@@ -1446,14 +1470,26 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             .remember(SaveKey::new("craft_imaging.raw_develop.window"))
             .opened(open)
             .command_scope(RawDevelopCommands::SCOPE)
+            // The title bar as the mock-up draws it: the raw's name in the middle, Preferences and Full Window at its
+            // end.
+            .centered_title(true)
+            .title_commands([
+                HeaderCommand::new(IconId::new("settings"), RawDevelopCommands::Preferences),
+                HeaderCommand::new(IconId::new("maximize_2"), RawDevelopCommands::FullWindow),
+            ])
+            // The footer across the whole window, under the picture and the settings column alike.
+            .side_footer(SideFooter::across())
             .buttons(buttons);
-        // What the raws open as, over the buttons, when the app says: a link to the preferences that set it.
+        // What the raws open as, in the middle of the footer before its buttons, when the app says: a link to the
+        // preferences that set it.
         let asks = &actions;
         let dialog = match output_line {
             Some(line) => dialog.footer(move |ui, _| {
-                if clicked(&Link::new(line.clone()).role(TypeRole::Caption).show(ui)) {
-                    asks.borrow_mut().push(Action::Preferences);
-                }
+                let _ = Row::new().fill_width().align(RowAlign::Center).show(ui, |ui, _| {
+                    if clicked(&Link::new(line.clone()).role(TypeRole::Caption).show(ui)) {
+                        asks.borrow_mut().push(Action::Preferences);
+                    }
+                });
             }),
             None => dialog,
         };
@@ -1472,23 +1508,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 // offers its sides (the window). In the flow, so the side region measures it as it shows it.
                 let column = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(Env::of(ui).tokens.size.dock.column, ui.available_height()));
                 in_room(ui, column, |ui| {
-                    FullWindowSide::new(words.settings.clone()).show(ui, |ui, _| {
-                        // Save and Load Settings, and the preferences of raws, at the column's top.
-                        Row::new().show(ui, |ui, _| {
-                            for (which, icon, word) in
-                                [(Footer::Save, "save", &words.save_settings), (Footer::Load, "folder_open", &words.load_settings)]
-                            {
-                                let button = IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-settings-file", icon)).show(ui);
-                                if clicked(&button) {
-                                    actions.borrow_mut().push(Action::File(which));
-                                }
-                            }
-                            let prefs =
-                                IconButton::new(IconId::new("settings")).label(words.raw_preferences.clone()).id_salt("raw-preferences").show(ui);
-                            if clicked(&prefs) {
-                                actions.borrow_mut().push(Action::Preferences);
-                            }
-                        });
+                    // The histogram at the column's top, as the mock-up has it: the column's name is for assistive
+                    // technology only, and Preferences is the title bar's gear.
+                    FullWindowSide::new(words.settings.clone()).headerless().show(ui, |ui, _| {
                         if standing_in {
                             ui.disable();
                         }
@@ -1514,14 +1536,31 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             });
                             actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
                         }
+                        // The shot's ISO, focal length, aperture and shutter speed spread under the histogram, as one line
+                        // that reads as the app wrote it.
                         if let Some(info) = &w.shot_info {
-                            Text::new(info.clone()).role(TypeRole::Caption).show(ui);
+                            let _ = Row::new().fill_width().align(RowAlign::SpaceBetween).label(info.clone()).show(ui, |ui, _| {
+                                for part in info.as_str().split(", ").take(4) {
+                                    Text::new(Label::from(part.to_owned())).role(TypeRole::Caption).show(ui);
+                                }
+                            });
                         }
                         match w.pane {
                             RawPane::Presets => {
                                 if let Some(pick) = presets::presets(ui, &words, &w.presets, &mut w.preset_draft) {
                                     actions.borrow_mut().push(Action::Preset(pick));
                                 }
+                                // Save and Load Settings, with the presets they keep and bring back.
+                                let _ = Row::new().show(ui, |ui, _| {
+                                    for (which, word, salt) in [
+                                        (Footer::Save, &words.save_settings, "raw-save-settings"),
+                                        (Footer::Load, &words.load_settings, "raw-load-settings"),
+                                    ] {
+                                        if clicked(&Button::new(word.clone()).id_salt(salt).show(ui)) {
+                                            actions.borrow_mut().push(Action::File(which));
+                                        }
+                                    }
+                                });
                             }
                             RawPane::Snapshots => {
                                 let snapshots = w.snapshots.get(&w.current).map_or(&[][..], Vec::as_slice);
@@ -1562,15 +1601,16 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         w.floating = floating;
                     })
                 });
-                // The rail of panes at the column's outer edge, as an icon a pane.
+                // The rail at the column's outer edge, an icon each, in the mock-up's order: the panes (Edit, Crop,
+                // Masks, Presets, Snapshots), the picture's tools (Zoom, Hand, Color Sampler) and the grid of raws.
                 let opening = w.target == RawTarget::OpenRaw;
                 FullWindowSide::new(words.rail.clone()).headerless().unscrolled().show(ui, |ui, _| {
                     let panes = [
                         (RawPane::Edit, "adjustments", &words.pane_edit, true),
                         (RawPane::Crop, "crop", &words.section_crop, opening),
+                        (RawPane::Masks, "target", &words.pane_masks, true),
                         (RawPane::Presets, "bookmark", &words.section_presets, true),
                         (RawPane::Snapshots, "clock", &words.section_snapshots, true),
-                        (RawPane::Masks, "target", &words.pane_masks, true),
                     ];
                     for (pane, icon, word, shown) in panes {
                         if !shown {
@@ -1580,6 +1620,24 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-pane", icon)).selected(w.pane == pane).show(ui);
                         if clicked(&button) {
                             actions.borrow_mut().push(Action::Pane(pane));
+                        }
+                    }
+                    let tools = [
+                        (RawTool::Zoom, "zoom_in", &words.tool_zoom),
+                        (RawTool::Hand, "hand", &words.tool_hand),
+                        (RawTool::Sampler, "sampler", &words.tool_sampler),
+                    ];
+                    for (tool, icon, word) in tools {
+                        let button =
+                            IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-tool", icon)).selected(w.tool == tool).show(ui);
+                        if clicked(&button) {
+                            actions.borrow_mut().push(Action::Tool(tool));
+                        }
+                    }
+                    if w.filmstrip.len() > 1 {
+                        let grid = IconButton::new(IconId::new("grid")).label(words.grid_view.clone()).id_salt("raw-grid").selected(w.grid).show(ui);
+                        if clicked(&grid) {
+                            actions.borrow_mut().push(Action::Grid(!w.grid));
                         }
                     }
                 });
@@ -1640,6 +1698,13 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         (RawDevelopCommands::Zoom, FirePhase::Press) => {
                             w.end_gesture(&ctx, CancelReason::Removed);
                             w.tool = RawTool::Zoom;
+                        }
+                        (RawDevelopCommands::Preferences, FirePhase::Press) => actions.borrow_mut().push(Action::Preferences),
+                        // The workspace's own window fills the screen's work area, or goes back: asked here, where the
+                        // pass runs in that window.
+                        (RawDevelopCommands::FullWindow, FirePhase::Press) => {
+                            let maximized = ui.ctx().input(|input| input.viewport().maximized.unwrap_or(false));
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                         }
                         _ => {}
                     }
@@ -1711,97 +1776,44 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             ScopePanel::run_command(state, command);
                         }
                     }
-                    // The preview, and the filmstrip along its bottom in a row as tall as eight controls, or down its left
-                    // in a column as wide as ten.
+                    // The workspace as the mock-up lays it out: the filmstrip down the left in a column (or along the
+                    // bottom of the picture in a row), the picture, and under it the bar of zoom, filmstrip, rating and
+                    // before and after controls. The filmstrip's button hides the filmstrip; its menu moves it.
                     let whole = ui.available_rect_before_wrap();
                     let line = ui.spacing().interact_size.y;
-                    let strip_left = w.strip_left.unwrap_or(false);
-                    let (above, below) = match (show_strip, strip_left) {
-                        (false, _) => (whole, egui::Rect::NOTHING),
-                        (true, false) => whole.split_top_bottom_at_y(whole.bottom() - (line * 8.0).min(whole.height() / 3.0)),
-                        (true, true) => {
-                            let (left, right) = whole.split_left_right_at_x(whole.left() + (line * 10.0).min(whole.width() / 3.0));
-                            (right, left)
-                        }
+                    let strip_left = w.strip_left.unwrap_or(true);
+                    let strip_on = show_strip && !w.strip_hidden;
+                    let bar_height = line + 2.0 * ui.spacing().item_spacing.y;
+                    let (strip_rect, rest) = if strip_on && strip_left {
+                        whole.split_left_right_at_x(whole.left() + STRIP_COLUMN.min(whole.width() / 3.0))
+                    } else {
+                        (egui::Rect::NOTHING, whole)
                     };
-                    if show_strip {
-                        let has_copied = w.copied.is_some();
-                        let filter = w.rating_filter;
-                        let strip = StripState {
-                            picked: picks.chosen().len(),
-                            count: w.filmstrip.len(),
-                            copied: has_copied,
-                            filter,
-                            grid: w.grid,
-                            left: strip_left,
-                        };
-                        // Copy Settings' button, for Copy Some Settings' popover to hang from.
-                        let copy_button: RefCell<Option<egui::Response>> = RefCell::new(None);
-                        let opener = ui
-                            .scope_builder(egui::UiBuilder::new().max_rect(below), |ui| {
-                                // Copying, pasting and syncing settings across the picked raws, beside the raws (in the
-                                // footer they made the settings side as wide as the buttons); over them in the column.
-                                let buttons = |ui: &mut Ui| {
-                                    if let Some(next) = rating_filter_select(ui, &words, filter) {
-                                        actions.borrow_mut().push(Action::Filter(next));
-                                    }
-                                    for which in [[Footer::SelectAll, Footer::Copy], [Footer::Paste, Footer::Sync]] {
-                                        Row::new().show(ui, |ui, _| {
-                                            for one in which {
-                                                let button = settings_button(ui, &words, one, (strip.picked, strip.count, strip.copied));
-                                                if clicked(&button) {
-                                                    actions.borrow_mut().push(Action::Settings(one));
-                                                }
-                                                if one == Footer::Copy {
-                                                    *copy_button.borrow_mut() = Some(button.response);
-                                                }
-                                            }
-                                        });
-                                    }
-                                };
+                    let (upper, bar_rect) = rest.split_top_bottom_at_y(rest.bottom() - bar_height.min(rest.height() / 4.0));
+                    let (above, strip_rect) = if strip_on && !strip_left {
+                        upper.split_top_bottom_at_y(upper.bottom() - STRIP_ROW.min(upper.height() / 3.0))
+                    } else {
+                        (upper, strip_rect)
+                    };
+                    let filter = w.rating_filter;
+                    let mut tiles = None;
+                    if strip_on {
+                        tiles = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(strip_rect), |ui| {
                                 let film = RawFilmstrip::new(&w.filmstrip, Bind::bound(&mut current)).filter(filter);
                                 if strip_left {
-                                    ui.vertical(|ui| {
-                                        buttons(ui);
-                                        film.column(true).picks(&mut picks).show_with_opener(ui).1
-                                    })
-                                    .inner
+                                    film.column(true).picks(&mut picks).show_with_opener(ui).1
                                 } else {
-                                    ui.horizontal_top(|ui| {
-                                        ui.vertical(buttons);
-                                        film.horizontal(true).picks(&mut picks).show_with_opener(ui).1
-                                    })
-                                    .inner
+                                    film.horizontal(true).picks(&mut picks).show_with_opener(ui).1
                                 }
                             })
                             .inner;
-                        if let Some(opener) = &opener {
-                            actions.borrow_mut().extend(filmstrip_menu(ui, &words, opener, &strip));
-                        }
-                        if let (Some(checks), Some(button)) = (w.copy_some.as_mut(), copy_button.borrow().as_ref())
-                            && let Some(asked) = copy_some_popover(ui, &words, button, checks)
-                        {
-                            actions.borrow_mut().push(asked);
-                        }
                         if current != w.current {
                             picked = Some(current);
                         }
                     }
                     ui.scope_builder(egui::UiBuilder::new().max_rect(above), |ui| {
                         Stack::new().fill().show(ui, |ui, _| {
-                            let mut bar = FullWindowZoomBar::new(Bind::bound(&mut view)).progress(progress);
-                            if let Some(note) = note.clone() {
-                                bar = bar.note(note);
-                            }
-                            bar.show(ui);
-                            if let Some(next) = compare_row(ui, &words, compare) {
-                                actions.borrow_mut().push(Action::Compare(next));
-                            }
-                            // Grid and the merges with the other views over the picture: the filmstrip's column has room for
-                            // its filter and four buttons, no more.
-                            if show_strip && let Some(action) = set_row(ui, &words, w.grid, picks.chosen().len() > 1) {
-                                actions.borrow_mut().push(action);
-                            }
                             if let Some(stand_in) = &stand_in {
                                 show_stand_in(ui, stand_in);
                                 return;
@@ -1936,6 +1948,29 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             hover = out.hover.map(|point| [point.x, point.y]);
                         });
                     });
+                    // The bar under the picture, then the menus that hang from it and from the tiles.
+                    let rating = (w.target == RawTarget::OpenRaw).then(|| w.filmstrip.get(w.current).map(|item| item.rating)).flatten();
+                    let bar = BarState { strip: show_strip, strip_on, rating, filter, compare, progress, note: note.clone() };
+                    let shown_bar = ui.scope_builder(egui::UiBuilder::new().max_rect(bar_rect), |ui| picture_bar(ui, &words, &mut view, &bar)).inner;
+                    actions.borrow_mut().extend(shown_bar.asked);
+                    if show_strip {
+                        let strip = StripState {
+                            picked: picks.chosen().len(),
+                            count: w.filmstrip.len(),
+                            copied: w.copied.is_some(),
+                            filter,
+                            grid: w.grid,
+                            left: strip_left,
+                        };
+                        actions.borrow_mut().extend(filmstrip_menu(ui, &words, (tiles.as_ref(), shown_bar.strip_button.as_ref()), &strip));
+                        // Copy Some Settings' popover hangs from the filmstrip's button, else from the tiles.
+                        let hang = shown_bar.strip_button.as_ref().or(tiles.as_ref());
+                        if let (Some(checks), Some(opener)) = (w.copy_some.as_mut(), hang)
+                            && let Some(asked) = copy_some_popover(ui, &words, opener, checks)
+                        {
+                            actions.borrow_mut().push(asked);
+                        }
+                    }
                     ui.advance_cursor_after_rect(whole);
                 });
                 w.picks = picks;
@@ -2101,7 +2136,13 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 Action::StripLeft(left) => {
                     self.strip_left = Some(left);
-                    set_saved_value(&ctx, &STRIP_LEFT_KEY, left);
+                    self.strip_hidden = false;
+                    set_saved_value(&ctx, &STRIP_BOTTOM_KEY, !left);
+                }
+                Action::StripHidden(hidden) => self.strip_hidden = hidden,
+                Action::Tool(tool) => {
+                    self.end_gesture(&ctx, CancelReason::Removed);
+                    self.tool = tool;
                 }
                 Action::Merge(kind) => {
                     let from = self.picks.chosen().to_vec();
@@ -2329,7 +2370,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             "stripLeft" => {
                 let left = flag(field, &value)?;
                 self.strip_left = Some(left);
-                set_saved_value(ctx, &STRIP_LEFT_KEY, left);
+                set_saved_value(ctx, &STRIP_BOTTOM_KEY, !left);
                 Ok(())
             }
             "maskOverlay" => {
@@ -2575,13 +2616,6 @@ impl RawDevelopWorkspace {
     }
 }
 
-/// One of the buttons beside the filmstrip that copy, paste and sync settings across the picked raws (`picks` of
-/// `count` raws, settings copied or not): its output, for whether it was clicked and, for Copy, where it is.
-fn settings_button(ui: &mut Ui, words: &RawDevelopWords, which: Footer, (picked, count, copied): (usize, usize, bool)) -> ButtonOutput {
-    let (label, enabled, salt) = settings_entry(words, which, (picked, count, copied));
-    Button::new(label).id_salt(salt).enabled(enabled).show(ui)
-}
-
 /// The label, whether it can run, and the id salt of Select All, Copy, Paste or Sync Settings, with `picked` of `count`
 /// raws picked and settings `copied` or not.
 fn settings_entry(words: &RawDevelopWords, which: Footer, (picked, count, copied): (usize, usize, bool)) -> (Label, bool, &'static str) {
@@ -2652,13 +2686,29 @@ struct StripState {
     left: bool,
 }
 
-/// The filmstrip's menu, which a right click (or a long touch) on a tile opens, hanging from `opener` (the tiles'
-/// responses as one): what the bottom bar's buttons do, the picked raws' rating, label and rejection, the merges,
-/// the grid, where the filmstrip runs and which raws it shows. What was asked.
-fn filmstrip_menu(ui: &mut Ui, words: &RawDevelopWords, opener: &egui::Response, strip: &StripState) -> Vec<Action> {
+/// The filmstrip's menu, which a right click (or a long touch) on a tile opens, and a press held on the filmstrip's
+/// button or a right click on it: Select All and the settings' Copy, Paste and Sync, the picked raws' rating, label
+/// and rejection, the merges, the grid, where the filmstrip runs and which raws it shows. `openers` are the tiles'
+/// responses as one and the filmstrip's button. What was asked.
+fn filmstrip_menu(
+    ui: &mut Ui,
+    words: &RawDevelopWords,
+    (tiles, button): (Option<&egui::Response>, Option<&egui::Response>),
+    strip: &StripState,
+) -> Vec<Action> {
     let mut asked = Vec::new();
+    if tiles.is_none() && button.is_none() {
+        return asked;
+    }
     let flags = (strip.picked, strip.count, strip.copied);
-    let _ = Menu::context(words.filmstrip_menu.clone(), opener).show(ui, |ui, _| {
+    let mut menu = Menu::new(words.filmstrip_menu.clone());
+    if let Some(tiles) = tiles {
+        menu = menu.opened_by(tiles, Trigger::Context);
+    }
+    if let Some(button) = button {
+        menu = menu.opened_by(button, Trigger::Hold).opened_by(button, Trigger::Context);
+    }
+    let _ = menu.show(ui, |ui, _| {
         for which in [Footer::SelectAll, Footer::Copy, Footer::Paste, Footer::Sync] {
             let (label, enabled, _) = settings_entry(words, which, flags);
             if MenuItem::new(label).enabled(enabled).show(ui).ran {
@@ -2705,13 +2755,7 @@ fn filmstrip_menu(ui: &mut Ui, words: &RawDevelopWords, opener: &egui::Response,
             }
         }
         Menu::submenu_row(ui, words.filter_menu.clone(), |ui, _| {
-            let mut entries = vec![(RatingFilter::All, words.filter_all.clone())];
-            for n in 1..=5u8 {
-                entries.push((RatingFilter::AtLeast(n), Label::from(words.filter_at_least.fill(&[("n", n.to_string().as_str())]))));
-            }
-            entries.push((RatingFilter::Unrated, words.filter_unrated.clone()));
-            entries.push((RatingFilter::Rejected, words.rejected.clone()));
-            for (filter, word) in entries {
+            for (filter, word) in filter_entries(words) {
                 if MenuItem::new(word).radio_mark(strip.filter == filter).show(ui).ran {
                     asked.push(Action::Filter(filter));
                 }
@@ -2815,37 +2859,170 @@ fn compare_row(ui: &mut Ui, words: &RawDevelopWords, (compare, swapped): (RawCom
     next
 }
 
-/// The row over the picture for a set of raws: Grid (or back to the filmstrip) and the merges of the picked raws,
-/// which need two or more picked. What was asked, if anything.
-fn set_row(ui: &mut Ui, words: &RawDevelopWords, grid: bool, picked_many: bool) -> Option<Action> {
-    let mut asked = None;
-    Row::new().show(ui, |ui, _| {
-        let grid_word = if grid { &words.filmstrip_view } else { &words.grid_view };
-        if clicked(&Button::new(grid_word.clone()).id_salt("raw-grid").show(ui)) {
-            asked = Some(Action::Grid(!grid));
-        }
-        for (kind, word) in [(MergeKind::Hdr, &words.merge_hdr), (MergeKind::Panorama, &words.merge_panorama)] {
-            let button = Button::new(word.clone()).id_salt(("raw-merge", format!("{kind:?}"))).enabled(picked_many).show(ui);
-            if clicked(&button) {
-                asked = Some(Action::Merge(kind));
-            }
-        }
-    });
-    asked
-}
-
 /// The rating that rejects the picked raws, or takes the rejection off when they all are rejected.
 const REJECT_TOGGLE: i8 = i8::MIN;
 
-/// The filmstrip's Show select: every raw, those rated at least 1 … 5, the unrated or the rejected ones. The filter
-/// picked, if it changed.
-fn rating_filter_select(ui: &mut Ui, words: &RawDevelopWords, filter: RatingFilter) -> Option<RatingFilter> {
-    let mut entries = vec![Entry::new(RatingFilter::All, words.filter_all.clone())];
+/// The filters of the filmstrip, with their words: every raw, those rated at least 1 … 5, the unrated or the rejected
+/// ones.
+fn filter_entries(words: &RawDevelopWords) -> Vec<(RatingFilter, Label)> {
+    let mut entries = vec![(RatingFilter::All, words.filter_all.clone())];
     for n in 1..=5u8 {
-        entries.push(Entry::new(RatingFilter::AtLeast(n), Label::from(words.filter_at_least.fill(&[("n", n.to_string().as_str())]))));
+        entries.push((RatingFilter::AtLeast(n), Label::from(words.filter_at_least.fill(&[("n", n.to_string().as_str())]))));
     }
-    entries.push(Entry::new(RatingFilter::Unrated, words.filter_unrated.clone()));
-    entries.push(Entry::new(RatingFilter::Rejected, words.rejected.clone()));
-    let events = Select::new(words.rating_filter.clone(), Bind::given(filter), &entries).id_salt("rating-filter").show(ui).events;
-    events.value().copied().filter(|picked| *picked != filter)
+    entries.push((RatingFilter::Unrated, words.filter_unrated.clone()));
+    entries.push((RatingFilter::Rejected, words.rejected.clone()));
+    entries
+}
+
+/// The zoom menu's zooms in hundredths of a percent, as the zoom bar of the other full-window workspaces lists them.
+const ZOOMS: [i64; 12] = [625, 1250, 2500, 3333, 5000, 6667, 10000, 20000, 30000, 40000, 80000, 160000];
+
+/// How long a press on the filmstrip's button is held for its menu: it then hides nothing on release.
+const HOLD_SECONDS: f64 = 0.5;
+
+/// What the bar under the picture reads: whether there are several raws and their filmstrip shows, the rating of the
+/// raw shown (none for a filter), the filmstrip's filter, the before and after layout, and the preview's progress
+/// or note.
+struct BarState {
+    strip: bool,
+    strip_on: bool,
+    rating: Option<i8>,
+    filter: RatingFilter,
+    compare: (RawCompare, bool),
+    progress: Option<Option<f32>>,
+    /// What the preview says while it develops nothing: a stand-in's name, why a pick read nothing, or how long the
+    /// last develop took.
+    note: Option<Label>,
+}
+
+/// What the bar asked, and the filmstrip's button for the filmstrip's menu and Copy Some Settings' popover to hang
+/// from.
+struct BarOutput {
+    asked: Vec<Action>,
+    strip_button: Option<egui::Response>,
+}
+
+/// The bar under the picture, as the mock-up draws it. At its start Fit (with the zoom it shows at) and the zoom
+/// button with its menu; then, for several raws, the filmstrip's button (a click shows or hides the filmstrip, a hold
+/// or a right click opens its menu) and the Filter menu. In its middle the stars and Reject of the raws picked. At its
+/// end the preview's progress while it develops (its note otherwise), the before and after layout and Swap while one
+/// shows, and the Before and After button. Zoom changes go to `view`; the rest is asked.
+fn picture_bar(ui: &mut Ui, words: &RawDevelopWords, view: &mut FullWindowView, bar: &BarState) -> BarOutput {
+    let env = Env::of(ui);
+    let (units, dialog_words) = (env.units(), env.words::<DialogWords>());
+    let mut asked = Vec::new();
+    let mut strip_button = None;
+    let press_id = ui.id().with("raw-strip-button-press");
+    let _ = Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, cx| {
+        for (command, dir) in [(ViewCommands::ZoomOut, -1), (ViewCommands::ZoomIn, 1)] {
+            cx.publish(command, CommandState::new().enabled(view.can_step(dir)));
+        }
+        let _ = Row::new().show(ui, |ui, _| {
+            let fit = view.is_fit();
+            let percent = view.zoom_percent();
+            let fit_label = if fit { Label::from(words.fit_zoom.fill(&[("zoom", units.zoom_percent(percent).as_str())])) } else { words.fit.clone() };
+            if clicked(&Button::new(fit_label).id_salt("raw-fit").selected(fit).show(ui)) {
+                view.apply(ViewCommands::FitOnScreen);
+            }
+            let shown = if fit { 100.0 } else { percent };
+            let zoom = Button::new(Label::from(units.zoom_percent(shown)))
+                .trailing_icon(IconSpec::svg(IconId::new("chevron_down")))
+                .id_salt("raw-zoom")
+                .show(ui);
+            let current = (!fit).then(|| (percent * 100.0).round() as i64);
+            let _ = Menu::new(words.zoom_menu.clone()).opened_by(&zoom.response, Trigger::Click).show(ui, |ui, _| {
+                for hundredths in ZOOMS {
+                    let at = hundredths as f64 / 100.0;
+                    if MenuItem::new(Label::from(units.zoom_percent(at))).radio_mark(current == Some(hundredths)).show(ui).ran {
+                        view.set_device_zoom(at / 100.0);
+                    }
+                }
+                Divider::horizontal().show(ui);
+                if MenuItem::new(dialog_words.full_window_fit_in_view.clone()).radio_mark(fit).show(ui).ran {
+                    view.apply(ViewCommands::FitOnScreen);
+                }
+            });
+            if !bar.strip {
+                return;
+            }
+            Divider::vertical().show(ui);
+            let button = IconButton::new(IconId::new("panel_left"))
+                .label(words.filmstrip_button.clone())
+                .id_salt("raw-strip-button")
+                .selected(bar.strip_on)
+                .show(ui);
+            // A press held long enough to open the menu hides nothing when it is let go.
+            let now = ui.input(|input| input.time);
+            let pressed_at = ui.data(|data| data.get_temp::<f64>(press_id));
+            if button.held && pressed_at.is_none() {
+                ui.data_mut(|data| data.insert_temp(press_id, now));
+            }
+            if clicked(&button) && pressed_at.is_none_or(|at| now - at < HOLD_SECONDS) {
+                asked.push(Action::StripHidden(bar.strip_on));
+            }
+            if !button.held {
+                ui.data_mut(|data| data.remove::<f64>(press_id));
+            }
+            strip_button = Some(button.response.clone());
+            let filter = IconButton::new(IconId::new("funnel"))
+                .label(words.filter_menu.clone())
+                .id_salt("raw-filter")
+                .selected(bar.filter != RatingFilter::All)
+                .show(ui);
+            let _ = Menu::new(words.filter_menu.clone()).opened_by(&filter.response, Trigger::Click).show(ui, |ui, _| {
+                for (entry, word) in filter_entries(words) {
+                    if MenuItem::new(word).radio_mark(bar.filter == entry).show(ui).ran {
+                        asked.push(Action::Filter(entry));
+                    }
+                }
+            });
+        });
+        if let Some(rating) = bar.rating {
+            let _ = Row::new().show(ui, |ui, _| {
+                for n in 1..=5i8 {
+                    let icon = if rating >= n { "star_filled" } else { "star" };
+                    let name = Label::from(words.stars.fill(&[("n", n.to_string().as_str())]));
+                    if clicked(&IconButton::new(IconId::new(icon)).label(name).id_salt(("raw-star", n)).show(ui)) {
+                        // The stars it has already take the rating off, as a second press of a rating key does not.
+                        asked.push(Action::Rate(if rating == n { 0 } else { n }));
+                    }
+                }
+                Divider::vertical().show(ui);
+                let reject = IconButton::new(IconId::new("close")).label(words.reject.clone()).id_salt("raw-reject").selected(rating < 0).show(ui);
+                if clicked(&reject) {
+                    asked.push(Action::Rate(REJECT_TOGGLE));
+                }
+            });
+        }
+        let _ = Row::new().show(ui, |ui, _| {
+            match bar.progress {
+                Some(Some(fraction)) => {
+                    Progress::new(fraction).label(dialog_words.full_window_updating.clone()).show(ui);
+                }
+                Some(None) => {
+                    Progress::indeterminate().label(dialog_words.full_window_updating.clone()).show(ui);
+                }
+                None => {
+                    if let Some(note) = bar.note.as_ref().filter(|note| !note.as_str().is_empty()) {
+                        Text::new(note.clone()).role(TypeRole::Caption).shade(Shade::Faint).elide(Elide::End).show(ui);
+                    }
+                }
+            }
+            let (compare, swapped) = bar.compare;
+            if compare != RawCompare::Off
+                && let Some(next) = compare_row(ui, words, bar.compare)
+            {
+                asked.push(Action::Compare(next));
+            }
+            let button = IconButton::new(IconId::new("split_vertical"))
+                .label(words.compare.clone())
+                .id_salt("raw-compare")
+                .selected(compare != RawCompare::Off)
+                .show(ui);
+            if clicked(&button) {
+                asked.push(Action::Compare((compare.next(), swapped)));
+            }
+        });
+    });
+    BarOutput { asked, strip_button }
 }
