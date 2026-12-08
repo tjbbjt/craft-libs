@@ -12,5 +12,5 @@ workspace = true
 
 [dependencies]
 craft-develop-model = { workspace = true }
-craft-geom = { workspace = true }
+craft-crop-geom = { workspace = true }
 craft-xml = { workspace = true }

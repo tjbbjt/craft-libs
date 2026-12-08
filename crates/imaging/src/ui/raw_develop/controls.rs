@@ -560,7 +560,9 @@ impl<'p> Rows<'p> {
                 .description(words.convert_to_grayscale.as_str())
                 .id_salt("black-and-white")
                 .show(ui);
-            self.pass.edit.extend(lift(gray.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
+            self.pass
+                .edit
+                .extend(lift(gray.edit.events, self.base, &|settings: &mut RawDevelopSettings, on: bool| settings.convert_to_grayscale = on));
         });
     }
 

@@ -1109,14 +1109,14 @@ fn detail(px: &mut [[f32; 4]], w: usize, h: usize, d: &Detail) {
     // Work in Y + chroma (BT.709 luma, B−Y, R−Y).
     let mut y: Vec<f32> = px.iter().map(|q| luma([q[0], q[1], q[2]])).collect();
     // Run the guided filter before allocating chroma. Both chroma planes still use the original luminance.
-    let luminance = d.luminance.as_ref().map(|n| (guided(&y, &y, w, h, n.radius, n.eps), n.keep));
+    let luminance = d.luminance.as_ref().map(|n| (guided(&y, &y, w, h, n.radius, n.eps), n.keep, &n.contrast));
     let mut cb: Vec<f32> = px.iter().zip(&y).map(|(q, l)| q[2] - l).collect();
     let mut cr: Vec<f32> = px.iter().zip(&y).map(|(q, l)| q[0] - l).collect();
-    if let Some((smooth, keep)) = luminance {
+    if let Some((smooth, keep, contrast)) = luminance {
         for i in 0..w * h {
             y[i] = smooth[i] + (y[i] - smooth[i]) * keep;
         }
-        if let Some((radii, amount)) = &n.contrast {
+        if let Some((radii, amount)) = contrast {
             let wide = box_means(&smooth, w, h, radii);
             for i in 0..w * h {
                 y[i] += (smooth[i] - wide[i]) * amount;

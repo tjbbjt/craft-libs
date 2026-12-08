@@ -29,8 +29,8 @@ mod xml;
 
 use std::path::Path;
 
+use craft_crop_geom::Point;
 use craft_develop_model::{EmbeddedLens, EmbeddedVignette, EmbeddedWarp};
-use craft_geom::Point;
 pub use model::{Distortion, Tca, Vignetting};
 
 /// Largest database file read (lensfun's biggest file is well under 1 MB).
