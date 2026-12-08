@@ -160,8 +160,8 @@ pub fn fit_whole(natural: &[f32], selected: usize, kept: &[bool], available: f32
         keep[i] = true;
     }
     // Then the others, from the start when the selected tab is among the ones that fit that way. When it lies past
-    // them, the run is the selected tab's neighbours instead: back from it as far as they fit, then on after it, as
-    // Photoshop scrolls its document tabs. With ten documents of which five fit, picking the eighth from the menu
+    // them, the run is the selected tab's neighbours instead: back from it as far as they fit, then on after it.
+    // With ten documents of which five fit, picking the eighth from the menu
     // shows the fourth to the eighth, not the first four and the eighth.
     let others = |range: &mut dyn Iterator<Item = usize>, room: &mut f64, keep: &mut [bool]| {
         for i in range {

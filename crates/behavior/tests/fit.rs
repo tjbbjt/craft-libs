@@ -125,8 +125,8 @@ fn kept_selection_keeps_its_width_and_overflow_starts_at_the_end() {
     }
 }
 
-/// Whole document tabs past the run that fits from the start show as a run of the selected tab's neighbours, as
-/// Photoshop scrolls its tabs: with ten tabs of which five fit, picking the eighth shows the fourth to the eighth.
+/// Whole document tabs past the run that fits from the start show as a run of the selected tab's neighbours:
+/// with ten tabs of which five fit, picking the eighth shows the fourth to the eighth.
 #[test]
 fn whole_tabs_past_the_first_run_show_the_selected_tabs_neighbours() {
     use craft_behavior::fit::fit_whole;
