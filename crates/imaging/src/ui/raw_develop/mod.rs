@@ -40,7 +40,6 @@ use craft_behavior::edit_history::Step;
 use craft_behavior::kurbo::Rect as DocRect;
 use craft_behavior::{CancelReason, EditEvent, EditHistory, IconId, Mixed, PixelSize};
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
-use craft_host::target::WindowChrome;
 use craft_theme::TypeRole;
 use craft_ui::buttons::{Button, IconButton, Link};
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, WheelScheme, ZoomTool};
@@ -61,7 +60,6 @@ use craft_ui::runtime::commands::{CommandSet as _, CommandState, Commands as _, 
 use craft_ui::runtime::env::{Env, Label, in_room};
 use craft_ui::runtime::memory::{SaveKey, saved_value, set_saved_value};
 use craft_ui::runtime::pending::Pending;
-use craft_ui::runtime::windows::WindowSpec;
 use craft_ui::runtime::words::CommonWords;
 use craft_ui::sections::{DialogRole, FooterButton, HeaderCommand};
 use egui::{Context, Id, Ui};
@@ -1463,10 +1461,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let output_line = self.output_line.clone();
         let ws = RefCell::new(&mut *self);
 
+        // Over the app's own window, not in one of its own: a window of its own was drawn inside the app's every pass, so
+        // each of its frames ran the app's whole interface too, and minimizing the app left it behind.
         let dialog = FullWindowDialog::new(title)
-            // The OS title bar and its window buttons: the dialog's header draws no minimize, maximize or close, so an
-            // inherited integrated frame (Windows) leaves a window that opens as large as the screen no way to shrink it.
-            .own_window(WindowSpec::dialog().chrome(WindowChrome::Native))
             .remember(SaveKey::new("craft_imaging.raw_develop.window"))
             .opened(open)
             .command_scope(RawDevelopCommands::SCOPE)
@@ -1700,11 +1697,10 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             w.tool = RawTool::Zoom;
                         }
                         (RawDevelopCommands::Preferences, FirePhase::Press) => actions.borrow_mut().push(Action::Preferences),
-                        // The workspace's own window fills the screen's work area, or goes back: asked here, where the
-                        // pass runs in that window.
+                        // The app's window, which the workspace fills, takes the whole screen, or goes back.
                         (RawDevelopCommands::FullWindow, FirePhase::Press) => {
-                            let maximized = ui.ctx().input(|input| input.viewport().maximized.unwrap_or(false));
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                            let full = ui.ctx().input(|input| input.viewport().fullscreen.unwrap_or(false));
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
                         }
                         _ => {}
                     }

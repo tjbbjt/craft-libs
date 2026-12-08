@@ -79,7 +79,7 @@ pub enum RawDevelopCommands {
     /// The app's preferences of raws, from the title bar's gear.
     #[command(modal = "in_dialogs", label = "Raw Preferences…")]
     Preferences,
-    /// The workspace's window fills the screen, or goes back to its size.
+    /// The app's window, which the workspace fills, takes the whole screen, or goes back to its size.
     #[command(modal = "in_dialogs", label = "Full Window")]
     FullWindow,
 }
