@@ -583,6 +583,8 @@ pub struct RawDevelopWorkspace {
     /// were still finishing (a typed value committed as the focus left it) belongs to that raw, not to this one.
     fresh: u8,
     last_done: Option<(Duration, Option<Label>)>,
+    /// The develop a slider drag's newer settings wait behind.
+    coalesce: preview::Coalesce,
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
     requested: Option<RawFinish>,
@@ -656,6 +658,7 @@ impl RawDevelopWorkspace {
             strip_hidden: false,
             fresh: 0,
             last_done: None,
+            coalesce: preview::Coalesce::default(),
             queued: Vec::new(),
             requested: None,
         }
@@ -1707,15 +1710,28 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
 
                 // One develop for each settings, demosaic, visible part and zoom: Before and a samplers change start none.
+                // A develop still running for older settings runs on and shows; the newest settings' job is submitted
+                // beside it, and the source decides whether it waits (`Coalesce`).
                 let (visible, zoom) = w.visible();
                 // While the Masks pane shows a picked mask with its overlay on, the overlay shows; an Alt-drag of a Detail
                 // slider shows what it acts on.
                 let overlay =
                     (w.pane == RawPane::Masks && w.mask_overlay).then_some(w.mask_selected).flatten().filter(|at| *at < w.settings.masks.len());
                 let preview_view = w.detail_view.or(overlay.map(RawView::Mask));
-                let key = (revision, settings_hash_key, format!("{visible:?}{preview_view:?}"), zoom.to_bits());
+                let key: preview::PreviewKey = (revision, settings_hash_key, format!("{visible:?}{preview_view:?}"), zoom.to_bits());
                 let request = RawPreviewRequest::new(revision, w.developed(&w.settings), w.demosaic, visible, zoom).view(preview_view);
-                let status = cx.pending(key, || source.develop(&request)).clone();
+                let status = cx.pending(key.clone(), || source.develop(&request)).clone();
+                let kept_loading = match w.coalesce.kept(&key) {
+                    Some((kept, kept_request)) => {
+                        let kept_status = cx.pending(kept, || source.develop(&kept_request)).clone();
+                        if let Pending::Ready(done) = &kept_status {
+                            w.last_done = Some((done.timing, done.backend.clone()));
+                        }
+                        matches!(kept_status, Pending::Loading { .. })
+                    }
+                    None => false,
+                };
+                w.coalesce.settle(&key, &request, matches!(status, Pending::Loading { .. }), kept_loading);
                 if let Pending::Ready(done) = &status {
                     w.last_done = Some((done.timing, done.backend.clone()));
                 }

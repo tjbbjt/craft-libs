@@ -320,7 +320,7 @@ impl Container for FullWindowDialog<'_> {
         let mut room = ui.available_rect_before_wrap();
         let (commands, centered) = (&self.title_commands[..], self.centered_title);
         let Some(lights) = WindowHost::of(ui.ctx()).lights_room().filter(|lights| lights.intersects(room)) else {
-            frame::header_with(ui, cx, frame::close_action(self.closable), (None, None), (commands, centered));
+            frame::header_with(ui, cx, frame::close_action(self.closable), (commands, centered));
             return;
         };
         if lights.center().x < room.center().x {
@@ -330,7 +330,7 @@ impl Container for FullWindowDialog<'_> {
         }
         let closable = self.closable;
         ui.scope_builder(UiBuilder::new().max_rect(room).layout(*ui.layout()), |ui| {
-            frame::header_with(ui, cx, frame::close_action(closable), (None, None), (commands, centered));
+            frame::header_with(ui, cx, frame::close_action(closable), (commands, centered));
         });
     }
 
