@@ -897,7 +897,7 @@ impl RawDevelopWorkspace {
             RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor | RawTool::Focus => {}
             RawTool::Mask => {
                 let mut pass = self.mask_drag.pass(None, size, self.brush);
-                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+                let _ = ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
                 if let Some(start) = self.mask_held.take() {
                     self.settings = start;
                 }
@@ -905,11 +905,11 @@ impl RawDevelopWorkspace {
             }
             RawTool::Crop => {
                 let mut pass = self.crop_drag.pass(self.settings.crop, self.settings.straighten, size);
-                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+                let _ = ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
             }
             RawTool::Targeted(_) => {
                 let mut pass = self.target_drag.pass();
-                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+                let _ = ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
                 // A drag cut off drops its change.
                 if let Some((start, _)) = self.target_held.take() {
                     self.settings = start;
