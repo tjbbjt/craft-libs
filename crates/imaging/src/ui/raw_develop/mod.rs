@@ -38,6 +38,7 @@ use craft_behavior::edit_history::Step;
 use craft_behavior::kurbo::Rect as DocRect;
 use craft_behavior::{CancelReason, EditEvent, EditHistory, IconId, Mixed, PixelSize};
 use craft_color_ui::ui::{ColorSamplerMarks, ColorSamplerTool, ColorSamplers, SamplerCache, SamplerEvent};
+use craft_host::target::WindowChrome;
 use craft_theme::TypeRole;
 use craft_ui::buttons::{Button, ButtonOutput, IconButton, Link};
 use craft_ui::canvas::{NavigationOptions, PixelRect, RasterSource, ToolHost, ViewCommands, WheelScheme, ZoomTool};
@@ -891,6 +892,7 @@ impl RawDevelopWorkspace {
     fn end_gesture(&mut self, ctx: &Context, reason: CancelReason) {
         let Some(canvas) = self.canvas else { return };
         let size = [self.size.width, self.size.height];
+        // These tools request no URLs, so the cancel response has nothing to open.
         match self.tool {
             RawTool::Hand | RawTool::WhiteBalance | RawTool::PointColor | RawTool::Focus => {}
             RawTool::Mask => {
@@ -916,12 +918,12 @@ impl RawDevelopWorkspace {
             }
             RawTool::Zoom => {
                 if let Some(zoom) = self.zoom_tool.as_mut() {
-                    ToolHost::new().cancel(ctx, canvas, zoom, reason);
+                    let _ = ToolHost::new().cancel(ctx, canvas, zoom, reason);
                 }
             }
             RawTool::Sampler => {
                 let mut pass = self.sampler_tool.pass(&self.samplers, size);
-                ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
+                let _ = ToolHost::new().cancel(ctx, canvas, &mut pass, reason);
             }
         }
     }
@@ -1438,7 +1440,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         let ws = RefCell::new(&mut *self);
 
         let dialog = FullWindowDialog::new(title)
-            .own_window(WindowSpec::dialog())
+            // The OS title bar and its window buttons: the dialog's header draws no minimize, maximize or close, so an
+            // inherited integrated frame (Windows) leaves a window that opens as large as the screen no way to shrink it.
+            .own_window(WindowSpec::dialog().chrome(WindowChrome::Native))
             .remember(SaveKey::new("craft_imaging.raw_develop.window"))
             .opened(open)
             .command_scope(RawDevelopCommands::SCOPE)

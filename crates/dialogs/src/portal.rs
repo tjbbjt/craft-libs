@@ -26,8 +26,8 @@ use std::time::{Duration, Instant};
 use raw_window_handle::RawWindowHandle;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use crate::service::normal;
-use crate::{FileDialog, Filter};
+use crate::service::ends_with_extension;
+use crate::{FileDialog, Filter, SaveHint};
 
 /// How soon an empty answer means the dialog never showed: a portal that fails answers at once
 /// (#2999), and no user closes a file dialog this quickly.
@@ -49,7 +49,7 @@ pub(crate) struct SaveRequest {
     /// The portal's parent window identifier (`x11:<xid>`), or empty.
     pub parent: String,
     /// The name the dialog shows: the stem of the suggested file (`test`), see
-    /// [`crate::service::dialog_file_name`].
+    /// [`crate::service::dialog_file_name`], or the whole name when the dialog keeps its extension.
     pub name: Option<String>,
     /// The folder the dialog opens in.
     pub folder: Option<PathBuf>,
@@ -59,12 +59,12 @@ pub(crate) struct SaveRequest {
     pub current: Option<usize>,
 }
 
-/// The name the portal's Save dialog starts with: the stem, as [`crate::service::dialog_file_name`] gives it,
-/// unless the suggested file (`suggested`, a full path or a name in `directory`) `exists`. Then the whole name, so
+/// The name the portal's Save dialog starts with: as [`crate::service::dialog_file_name`] gives it (the stem when
+/// `adds_extension`), unless the suggested file (`suggested`, a full path or a name in `directory`) `exists`. Then the whole name, so
 /// the dialog asks about replacing that file as it is accepted. COSMIC's dialog returns the stem as it is; given
 /// its extension afterwards it named the existing file, and the dialog opened a second time to ask: re-exporting
 /// a file over its last export showed the Save dialog twice.
-fn portal_file_name(suggested: &str, directory: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Option<String> {
+fn portal_file_name(suggested: &str, directory: Option<&Path>, adds_extension: bool, exists: impl Fn(&Path) -> bool) -> Option<String> {
     let path = Path::new(suggested);
     let full = match directory {
         _ if path.parent().is_some_and(|dir| !dir.as_os_str().is_empty()) => Some(path.to_path_buf()),
@@ -73,22 +73,27 @@ fn portal_file_name(suggested: &str, directory: Option<&Path>, exists: impl Fn(&
     };
     match full {
         Some(full) if exists(&full) => full.file_name().map(|n| n.to_string_lossy().into_owned()),
-        _ => crate::service::dialog_file_name(suggested, true),
+        _ => crate::service::dialog_file_name(suggested, adds_extension),
     }
 }
 
 impl SaveRequest {
-    /// The portal request for a Save `dialog` attached to the window `parent` names. The dialog
-    /// starts on the type that lists the suggested name's extension, else the first, so a name
-    /// left alone keeps its extension: the app lists the type it suggests among its filters.
+    /// The portal request for a Save `dialog` attached to the window `parent` names, shown as
+    /// `hint` says. The dialog starts on the hint's filter, else the type that lists the suggested
+    /// name's extension (`tar.gz` whole), else the first, so a name left alone keeps its extension:
+    /// the app lists the type it suggests among its filters.
     // pc: apps/photocraft/src/services.rs:244-280 show_file_dialog (the Linux Save request)
-    pub(crate) fn new(dialog: &FileDialog, parent: String) -> Self {
+    pub(crate) fn new(dialog: &FileDialog, hint: SaveHint, parent: String) -> Self {
         let suggested = dialog.file_name.as_deref().and_then(|n| Path::new(n).file_name()).map(|n| n.to_string_lossy().into_owned());
-        let ext = suggested.as_deref().and_then(|n| Path::new(n).extension()).map(|e| e.to_string_lossy().to_ascii_lowercase());
-        let current = ext.and_then(|ext| dialog.filters.iter().position(|f| f.extensions.iter().any(|e| normal(e) == ext))).or(Some(0));
+        let lists = |f: &Filter, name: &str| f.extensions.iter().any(|e| ends_with_extension(name, e));
+        let current = hint
+            .filter
+            .filter(|&at| at < dialog.filters.len())
+            .or_else(|| suggested.as_deref().and_then(|name| dialog.filters.iter().position(|f| lists(f, name))))
+            .or(Some(0));
         Self {
             parent,
-            name: dialog.file_name.as_deref().and_then(|n| portal_file_name(n, dialog.directory.as_deref(), |p| p.exists())),
+            name: dialog.file_name.as_deref().and_then(|n| portal_file_name(n, dialog.directory.as_deref(), !hint.keeps_extension, |p| p.exists())),
             folder: dialog.directory.clone(),
             filters: dialog.filters.clone(),
             current: current.filter(|_| !dialog.filters.is_empty()),
@@ -208,10 +213,7 @@ fn saved(results: &HashMap<String, OwnedValue>) -> Result<Saved, String> {
         .map_err(|e: zbus::zvariant::Error| e.to_string())?;
     let uri = uris.first().ok_or("no file in the portal's answer")?;
     let path = file_uri_path(uri).ok_or_else(|| format!("not a local file: {uri}"))?;
-    let filter = results.get("current_filter").and_then(|v| {
-        let (label, _globs): (String, Vec<(u32, String)>) = v.try_clone().ok()?.try_into().ok()?;
-        Some(label)
-    });
+    let filter = results.get("current_filter").and_then(|v| filter_label(v));
     Ok(Saved { path, filter })
 }
 
@@ -327,6 +329,18 @@ fn options<'a>(req: &'a SaveRequest, token: &'a str) -> HashMap<&'static str, Va
     o
 }
 
+/// The label of a file type as the portal sends it, a `(sa(us))` structure; `None` for a value of
+/// another shape.
+fn filter_label(value: &Value<'_>) -> Option<String> {
+    match value {
+        Value::Structure(s) => match s.fields() {
+            [Value::Str(label), Value::Array(globs)] if globs.element_signature() == "(us)" => Some(label.to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `file:///home/me/A%20b.psd` → `/home/me/A b.psd`; `None` for other schemes.
 // pc: apps/photocraft/src/portal_save.rs:134 file_uri_path
 fn file_uri_path(uri: &str) -> Option<PathBuf> {
@@ -355,14 +369,11 @@ fn file_uri_path(uri: &str) -> Option<PathBuf> {
 }
 
 /// Whether a Save answer with no file type picked leaves the format open: several types were
-/// offered and the typed name's extension is none of theirs.
+/// offered and the typed name ends with none of their extensions (`tar.gz` whole).
 // pc: apps/wordcraft/src/portal_save.rs:446 is_ambiguous_filter
 fn is_ambiguous(filters: &[Filter], path: &Path) -> bool {
-    let listed = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(normal)
-        .is_some_and(|ext| filters.iter().any(|f| f.extensions.iter().any(|e| normal(e) == ext)));
+    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let listed = filters.iter().any(|f| f.extensions.iter().any(|e| ends_with_extension(&name, e)));
     filters.len() > 1 && !listed
 }
 

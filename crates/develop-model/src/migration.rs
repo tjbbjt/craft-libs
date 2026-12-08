@@ -6,7 +6,7 @@
 
 use std::{error::Error, fmt};
 
-use craft_geom::Point;
+use craft_crop_geom::Point;
 use serde_json::Value;
 
 use crate::{BwMix, DevelopSettings, Treatment, VignetteStyle, WbMode, Wheel, controls, crs};
