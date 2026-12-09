@@ -232,13 +232,13 @@ mod tests {
         let job = DevelopJob { inputs: DevelopInputs::default(), float: false, masks: &NoPictureMasks, area: Area::whole(w, h) };
         let grey = vec![[0.3f32, 0.3, 0.3, 1.0]; w * h];
         let mut px = grey.clone();
-        apply(&mut px, w, h, &p, &job, Some(&grey));
+        apply(&mut px, w, h, (&p, &job), Some(&grey), &|| false);
         let (centre, corner) = ((h / 2) * w + w / 2, 0);
         assert!(px[centre][0] > grey[centre][0] + 0.05 && (px[corner][0] - grey[corner][0]).abs() < 1e-4);
         mask.invert = true;
         p.masks = vec![mask];
         let mut inverted = grey.clone();
-        apply(&mut inverted, w, h, &p, &job, Some(&grey));
+        apply(&mut inverted, w, h, (&p, &job), Some(&grey), &|| false);
         assert!(inverted[corner][0] > grey[corner][0] + 0.05 && (inverted[centre][0] - grey[centre][0]).abs() < 1e-4);
 
         let painted =
