@@ -349,6 +349,8 @@ pub use craft_raster_codecs as raster_codecs;
 pub use craft_raster3d as raster3d;
 #[cfg(feature = "raw")]
 pub use craft_raw as raw;
+#[cfg(feature = "raw-denoise")]
+pub use craft_raw_denoise as raw_denoise;
 #[cfg(feature = "review")]
 pub use craft_review as review;
 #[cfg(feature = "rtf")]

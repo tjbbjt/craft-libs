@@ -3,8 +3,10 @@
 use std::ops::RangeInclusive;
 
 use craft_behavior::EditEvents;
+use craft_theme::TypeRole;
 use craft_ui::buttons::Button;
 use craft_ui::contract::{Bind, EditResponse, Entry, NoValue, Outcome, Pattern, Props, SaveKey, Show as _, ShowContainer as _, clicked};
+use craft_ui::display::Text;
 use craft_ui::form::SliderField;
 use craft_ui::layout_components::Stack;
 use craft_ui::pickers::Select;
@@ -288,16 +290,25 @@ impl<'p> Rows<'p> {
         self.pass.edit.extend(lift(events, self.base, &|settings: &mut RawDevelopSettings, style: VignetteStyle| settings.vignette_style = style));
     }
 
-    /// The Demosaic select of the Detail section.
-    fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic) {
+    /// The Demosaic select of the Detail section. With Denoise picked, a caption says what it runs: the app's model
+    /// (`denoiser`), or the built-in denoiser.
+    fn demosaic(&mut self, ui: &mut Ui, words: &RawDevelopWords, current: Demosaic, denoiser: Option<&str>) {
         let entries = [
             Entry::new(Demosaic::Ahd, words.demosaic_ahd.clone()),
             Entry::new(Demosaic::Mhc, words.demosaic_mhc.clone()),
             Entry::new(Demosaic::Bilinear, words.demosaic_bilinear.clone()),
+            Entry::new(Demosaic::Denoise, words.demosaic_denoise.clone()),
         ];
         let events = Select::new(words.demosaic.clone(), Bind::given(current), &entries).show(ui).events;
         if let Some(picked) = events.value().copied() {
             self.pass.demosaic = Some(picked);
+        }
+        if current == Demosaic::Denoise {
+            let with = match denoiser {
+                Some(model) => Label::from(words.denoise_with.fill(&[("model", model)])),
+                None => words.denoise_builtin.clone(),
+            };
+            Text::new(with).role(TypeRole::Caption).show(ui);
         }
     }
 }
@@ -316,18 +327,21 @@ pub struct RawDevelopPanel<'a> {
     /// The demosaic select shows while a raw is being opened.
     #[prop]
     demosaic: Option<Demosaic>,
+    /// The denoise model Denoise runs, as the app names it; `None` for the built-in denoiser.
+    #[prop]
+    denoiser: Option<String>,
 }
 
 impl<'a> RawDevelopPanel<'a> {
     /// The panel over `settings`.
     pub fn new(settings: Bind<'a, RawDevelopSettings>) -> Self {
-        RawDevelopPanel { settings, demosaic: None }
+        RawDevelopPanel { settings, demosaic: None, denoiser: None }
     }
 
     /// Draws the sections. A body that runs twice in one pass (the measuring run, then the real one) builds its rows
     /// afresh each run; only the real run sees input, so the edit is the real run's.
     pub fn show(self, ui: &mut Ui) -> RawDevelopPanelOutput {
-        let Self { mut settings, demosaic } = self;
+        let Self { mut settings, demosaic, denoiser } = self;
         let words = Env::of(ui).words::<RawDevelopWords>();
         let defaults = RawDevelopSettings::default();
         // Across the Settings column, so the slider rows span it as the scope strip above them does.
@@ -358,7 +372,7 @@ impl<'a> RawDevelopPanel<'a> {
             mixer::color_grading(ui, &mut rows, &words);
             section(&words.section_detail, "detail", false).show(ui, |ui, _| {
                 if let Some(current) = demosaic {
-                    rows.demosaic(ui, &words, current);
+                    rows.demosaic(ui, &words, current, denoiser.as_deref());
                 }
                 rows.table(ui, &words, DETAIL);
             });

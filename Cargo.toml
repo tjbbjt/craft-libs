@@ -215,6 +215,7 @@ craft-pst = { path = "crates/pst" }
 craft-quit = { path = "crates/quit" }
 craft-rtf = { path = "crates/rtf" }
 craft-raw = { path = "crates/raw" }
+craft-raw-denoise = { path = "crates/raw-denoise" }
 craft-crop-geom = { path = "crates/crop-geom" }
 craft-develop = { path = "crates/develop" }
 craft-develop-model = { path = "crates/develop-model" }

@@ -58,6 +58,12 @@ craft_ui::words! {
         demosaic_mhc: "rawDevelop.demosaicMhc" = "MHC";
         /// The bilinear demosaic.
         demosaic_bilinear: "rawDevelop.demosaicBilinear" = "Bilinear";
+        /// The demosaic that cleans the sensor's noise as it fills in the colours.
+        demosaic_denoise: "rawDevelop.demosaicDenoise" = "Denoise (slower)";
+        /// Under the Demosaic select with Denoise picked: the denoise model the app runs.
+        denoise_with: template "rawDevelop.denoiseWith" = "Denoises with {model}";
+        /// Under the Demosaic select with Denoise picked, when the app has no model: its built-in denoiser.
+        denoise_builtin: "rawDevelop.denoiseBuiltin" = "Denoises with the built-in denoiser (no model installed)";
         /// The Light section's title.
         section_light: "rawDevelop.sectionLight" = "Light";
         /// The Color section's title.

@@ -1,0 +1,33 @@
+[package]
+name = "craft-raw-denoise"
+description = "Raw denoise before the demosaic: Bayer tiling and blending, the built-in block-matching denoiser, model metadata and bounded cache formats (no inference backend)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+rawnind-model = []
+# A denoise model run on the processor: the network read from its `.onnx` file and a pure-Rust matrix backend.
+runtime = ["dep:faer"]
+
+[dependencies]
+craft-develop = { workspace = true }
+miniz_oxide = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"
+rayon = { workspace = true }
+thiserror = { workspace = true }
+# Timing that works in the browser too (the tile run's profile).
+web-time = "1.1"
+# Safe matrix views over a pure-Rust GEMM backend for the model runner: no BLAS, build scripts or thread pool of its own.
+faer = { package = "faer-core", version = "=0.17.1", default-features = false, features = ["std"], optional = true }
+
+[dev-dependencies]
+proptest = { workspace = true }

@@ -42,6 +42,8 @@ pub enum Demosaic {
     Mhc,
     /// Bilinear.
     Bilinear,
+    /// Denoised while demosaicing: the sensor's noise measured and cleaned before the colours are filled in. Slower.
+    Denoise,
 }
 
 /// The settings the RAW Develop workspace edits and the develop reads: the field set and serde names of PhotoCraft's

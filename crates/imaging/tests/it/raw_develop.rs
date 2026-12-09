@@ -473,3 +473,21 @@ fn a_tone_zone_drag_moves_exposure_from_where_it_started() {
     let moved = exposure(&host);
     assert!((moved - 3.0).abs() < 0.01, "the drag counts from the press, a rerun pass inside a frame included: {moved}");
 }
+
+/// Denoise is a demosaic choice; the automation surface reports the demosaic and the denoise model the app runs for it
+/// (`null` for the built-in denoiser).
+#[trial]
+fn denoise_reports_the_model_it_runs() {
+    let host = Rc::new(RefCell::new(DialogHost::new()));
+    let mut fixture = fixture(&host, &Rc::new(Cell::new(false)));
+    host.borrow_mut().open(HostedWorkspace::new(RawDevelopWorkspace::new(open(RawTarget::OpenRaw).demosaic(Demosaic::Denoise)), Source::new()));
+    fixture.idle(10);
+    let fields = |host: &Rc<RefCell<DialogHost>>| {
+        host.borrow_mut().get_mut::<Hosted>().and_then(|hosted| hosted.workspace().json_fields(&**hosted.source())).unwrap_or_default()
+    };
+    assert_eq!(fields(&host)["demosaic"], "denoise");
+    assert_eq!(fields(&host)["denoiser"], serde_json::Value::Null, "the built-in denoiser");
+    host.borrow_mut().get_mut::<Hosted>().expect("open").workspace_mut().set_denoiser(Some("Night model".into()));
+    fixture.idle(4);
+    assert_eq!(fields(&host)["denoiser"], "Night model");
+}

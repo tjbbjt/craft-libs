@@ -140,6 +140,7 @@ craft-psd = { workspace = true, optional = true }
 craft-pst = { workspace = true, optional = true }
 craft-raster-codecs = { workspace = true, optional = true }
 craft-raw = { workspace = true, optional = true }
+craft-raw-denoise = { workspace = true, optional = true }
 craft-rtf = { workspace = true, optional = true }
 craft-scraft-format = { workspace = true, optional = true }
 craft-scopes = { workspace = true, optional = true }
@@ -878,6 +879,9 @@ raw-pef = ["raw", "craft-raw/pef"]
 raw-raf = ["raw", "craft-raw/raf"]
 raw-rw2 = ["raw", "craft-raw/rw2"]
 raw-srw = ["raw", "craft-raw/srw"]
+raw-denoise = ["dep:craft-raw-denoise"]
+# A denoise model the user brings, run on the processor.
+raw-denoise-runtime = ["raw-denoise", "craft-raw-denoise/runtime"]
 
 review = ["dep:craft-review", "keymap", "pages"]
 

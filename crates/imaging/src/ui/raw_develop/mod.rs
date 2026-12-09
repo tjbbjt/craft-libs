@@ -283,6 +283,8 @@ pub struct RawDevelopWorkspace {
     queued: Vec<RawDevelopEvent>,
     /// A finish the automation surface asked for; the next pass reports it.
     requested: Option<RawFinish>,
+    /// The denoise model the app runs for Denoise ([`RawDevelopWorkspace::set_denoiser`]).
+    denoiser: Option<String>,
 }
 
 impl RawDevelopWorkspace {
@@ -319,6 +321,7 @@ impl RawDevelopWorkspace {
             coalesce: preview::Coalesce::default(),
             queued: Vec::new(),
             requested: None,
+            denoiser: None,
         }
     }
 
@@ -331,6 +334,11 @@ impl RawDevelopWorkspace {
     pub fn load(&mut self, ctx: &Context, settings: RawDevelopSettings) {
         let name = Arc::from(Env::of_root(ctx).words::<RawDevelopWords>().load_step.as_str());
         self.apply(settings, name);
+    }
+
+    /// Tells the workspace the denoise model the app runs for Denoise, by name; `None` for the built-in denoiser.
+    pub fn set_denoiser(&mut self, model: Option<String>) {
+        self.denoiser = model;
     }
 
     /// Shows raw `current` with its `settings`, the `original` Reset restores and its `demosaic`. The history starts
@@ -564,6 +572,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let w = &mut **guard;
                 let settings = w.settings.clone();
                 let demosaic = w.demosaic;
+                let denoiser = w.denoiser.clone();
                 let original = w.original.clone();
                 let (before, floating_now) = (w.before, w.floating);
                 let (at, has_selection) = (w.hover, source.has_selection());
@@ -593,6 +602,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     let mut panel = RawDevelopPanel::new(Bind::given(settings.clone()).reset(original.clone()));
                     if let Some(demosaic) = demosaic {
                         panel = panel.demosaic(demosaic);
+                    }
+                    if let Some(model) = &denoiser {
+                        panel = panel.denoiser(model.clone());
                     }
                     let out = panel.show(ui);
                     let mut queued = actions.borrow_mut();
@@ -843,6 +855,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
         if let serde_json::Value::Object(map) = &mut fields {
             map.insert("before".to_owned(), serde_json::Value::Bool(self.before));
             map.insert("demosaic".to_owned(), serde_json::to_value(self.demosaic).unwrap_or(serde_json::Value::Null));
+            map.insert("denoiser".to_owned(), serde_json::Value::from(self.denoiser.clone()));
             let view = if self.view.is_fit() { serde_json::Value::from("fit") } else { serde_json::Value::from(self.view.zoom_percent()) };
             map.insert("view".to_owned(), view);
             let scope = self.scope.as_ref().map(|state| state.settings.clone()).unwrap_or_default();

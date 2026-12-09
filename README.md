@@ -271,6 +271,7 @@ See the [release notes](CHANGELOG.md) for included functionality and known limit
   Hasselblad 3FR/FFF, Minolta MRW, Epson ERF, Mamiya MEF, Kodak DCS, Pentax PEF, Samsung SRW, Canon CR2, Nikon NEF/NRW, Panasonic RW2, Fujifilm RAF, Olympus ORF (uncompressed), Sony ARW, Canon CR3 and Canon CRW (through
   `craft-crw`) so far; demosaicing and everything after stay with the develop
   pipeline.
+- [`craft-raw-denoise`](crates/raw-denoise/README.md): raw denoise before the demosaic, from LightCraft: the built-in block-matching denoiser (the noise measured from each photo), Bayer tiling and blending, model metadata and bounded cache formats, and (`runtime`) a pure-Rust processor runner for a denoise model the person brings.
 - [`craft-render-parity`](crates/render-parity/README.md): test support for the shared develop
   pipeline (#587): how far two renders of the same photo are apart (per-channel error, CIEDE2000,
   the worst pixel) and whether that is within a stated tolerance.
