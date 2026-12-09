@@ -2924,7 +2924,7 @@ fn picture_bar(ui: &mut Ui, words: &RawDevelopWords, view: &mut FullWindowView, 
     let (units, dialog_words) = (env.units(), env.words::<DialogWords>());
     let mut asked = Vec::new();
     let mut strip_button = None;
-    let press_id = ui.id().with("raw-strip-button-press");
+    let press_id = ui.scope_id().with("raw-strip-button-press");
     let _ = Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, cx| {
         for (command, dir) in [(ViewCommands::ZoomOut, -1), (ViewCommands::ZoomIn, 1)] {
             cx.publish(command, CommandState::new().enabled(view.can_step(dir)));

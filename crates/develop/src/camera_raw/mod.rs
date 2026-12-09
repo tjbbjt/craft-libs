@@ -729,10 +729,7 @@ pub fn develop_in_until(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, 
     if !core(px, w, h, p, job, stop) {
         return false;
     }
-    if p.masks.iter().any(LocalMask::is_active) {
-        masks::apply(px, w, h, p, job, before.as_deref());
-    }
-    true
+    !p.masks.iter().any(LocalMask::is_active) || masks::apply(px, w, h, (p, job), before.as_deref(), stop)
 }
 
 /// The pipeline's stages 1 to 9 over `px`.

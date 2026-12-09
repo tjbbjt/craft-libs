@@ -35,13 +35,22 @@ fn local_settings(a: &LocalAdjust) -> CameraRaw {
 }
 
 /// Applies the masks of `p` over `px` (`w × h`), the picture as the global settings left it; `before` is the picture
-/// before the settings, for the ranges.
-pub(super) fn apply(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, job: &DevelopJob<'_>, before: Option<&[[f32; 4]]>) {
+/// before the settings, for the ranges. `false` when `stop` asked the develop to stop.
+pub(super) fn apply(
+    px: &mut [[f32; 4]],
+    w: usize,
+    h: usize,
+    (p, job): (&CameraRaw, &DevelopJob<'_>),
+    before: Option<&[[f32; 4]]>,
+    stop: &dyn Fn() -> bool,
+) -> bool {
     for mask in p.masks.iter().filter(|m| m.is_active()) {
         let Some(alpha) = selection(mask, w, h, job, before) else { continue };
         let amount = mask.amount.clamp(0.0, 100.0) / 100.0;
         let mut changed = px.to_vec();
-        super::core(&mut changed, w, h, &local_settings(&mask.adjust), job);
+        if !super::core(&mut changed, w, h, &local_settings(&mask.adjust), job, stop) {
+            return false;
+        }
         par_rows(px, w, 1, |y, row| {
             for (x, q) in row.iter_mut().enumerate() {
                 let i = y * w + x;
@@ -54,6 +63,7 @@ pub(super) fn apply(px: &mut [[f32; 4]], w: usize, h: usize, p: &CameraRaw, job:
             }
         });
     }
+    true
 }
 
 /// The selection of `mask` over the part `job.area` (`w × h`), inverted when the mask says; `None` when it selects
