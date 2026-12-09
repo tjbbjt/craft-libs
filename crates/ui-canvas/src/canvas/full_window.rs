@@ -253,7 +253,8 @@ impl<'a> FullWindowDialog<'a> {
     fn place_end(mut self) -> Self {
         if self.sides.is_some() {
             let full = !self.side_footer.is_across();
-            self.props = self.props.end(EndRegion::new().full_height(full).rule(true));
+            // The columns start at the top beside the picture either way: a footer across the foot only ends them above it.
+            self.props = self.props.end(EndRegion::new().full_height(full).start(true).rule(true));
         }
         self
     }

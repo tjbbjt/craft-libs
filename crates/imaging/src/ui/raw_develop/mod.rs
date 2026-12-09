@@ -78,7 +78,7 @@ pub use words::RawDevelopWords;
 pub use crate::raw::Demosaic;
 use crate::raw::{MAX_POINT_COLORS, PointColorSample, RawDevelopSettings};
 use crate::ui::live_preview::settings_hash;
-use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeReadout, ScopeSettings};
+use crate::ui::scopes::{COLORS_CHANNEL, ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeReadout, ScopeSettings};
 
 /// The saved slot of the scope's settings, shared by every open of the workspace.
 const SCOPE_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.scope");
@@ -420,6 +420,8 @@ enum Action {
     Brush(BrushSettings),
     /// The grid view shows, or goes.
     Grid(bool),
+    /// The grid over the picture shows, or goes.
+    GridOverlay(bool),
     /// Merge the picked raws.
     Merge(MergeKind),
     /// Save Settings or Load Settings, from the Presets pane's buttons.
@@ -574,6 +576,8 @@ pub struct RawDevelopWorkspace {
     mask_held: Option<RawDevelopSettings>,
     /// The grid view in place of the picture.
     grid: bool,
+    /// Grid lines over the picture (the rail's Grid Overlay), to line things up by.
+    grid_overlay: bool,
     /// The filmstrip runs down the left of the picture instead of along its bottom; read from the saved slot on the
     /// first pass.
     strip_left: Option<bool>,
@@ -654,6 +658,7 @@ impl RawDevelopWorkspace {
             mask_drag: masking::MaskDrag::default(),
             mask_held: None,
             grid: false,
+            grid_overlay: false,
             strip_left: None,
             strip_hidden: false,
             fresh: 0,
@@ -966,6 +971,11 @@ impl RawDevelopWorkspace {
         }
         let saved: ScopeSettings = saved_value(ctx, &SCOPE_KEY);
         let mut settings = saved.clone();
+        // The histogram in colour until a channel is picked: the colour channels overlaid, the composite if the source
+        // offers no Colors entry.
+        if settings.channel.is_empty() {
+            settings.channel = COLORS_CHANNEL.to_owned();
+        }
         settings.vectorscope = false;
         settings.selected_region = settings.selected_region && source.has_selection();
         self.scope = Some(ScopePanelState { settings, range: None });
@@ -1604,42 +1614,52 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 // The rail at the column's outer edge, an icon each, in the mock-up's order: the panes (Edit, Crop,
                 // Masks, Presets, Snapshots), the picture's tools (Zoom, Hand, Color Sampler) and the grid of raws.
                 let opening = w.target == RawTarget::OpenRaw;
-                FullWindowSide::new(words.rail.clone()).headerless().unscrolled().show(ui, |ui, _| {
-                    let panes = [
-                        (RawPane::Edit, "adjustments", &words.pane_edit, true),
-                        (RawPane::Crop, "crop", &words.section_crop, opening),
-                        (RawPane::Masks, "target", &words.pane_masks, true),
-                        (RawPane::Presets, "bookmark", &words.section_presets, true),
-                        (RawPane::Snapshots, "clock", &words.section_snapshots, true),
-                    ];
-                    for (pane, icon, word, shown) in panes {
-                        if !shown {
-                            continue;
+                // The rail sits at the region's lower end, under the settings column's reach, not beside its middle: in
+                // a column as high as the region, laid out from the bottom. A measuring pass with no height bound shows
+                // it in the flow.
+                let room = ui.available_size();
+                let rail_layout = if room.y.is_finite() { egui::Layout::bottom_up(egui::Align::Min) } else { *ui.layout() };
+                ui.allocate_ui_with_layout(room, rail_layout, |ui| {
+                    FullWindowSide::new(words.rail.clone()).headerless().unscrolled().show(ui, |ui, _| {
+                        let panes = [
+                            (RawPane::Edit, "adjustments", &words.pane_edit, true),
+                            (RawPane::Crop, "crop", &words.section_crop, opening),
+                            (RawPane::Masks, "target", &words.pane_masks, true),
+                            (RawPane::Presets, "bookmark", &words.section_presets, true),
+                            (RawPane::Snapshots, "clock", &words.section_snapshots, true),
+                        ];
+                        for (pane, icon, word, shown) in panes {
+                            if !shown {
+                                continue;
+                            }
+                            let button =
+                                IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-pane", icon)).selected(w.pane == pane).show(ui);
+                            if clicked(&button) {
+                                actions.borrow_mut().push(Action::Pane(pane));
+                            }
                         }
-                        let button =
-                            IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-pane", icon)).selected(w.pane == pane).show(ui);
-                        if clicked(&button) {
-                            actions.borrow_mut().push(Action::Pane(pane));
+                        let tools = [
+                            (RawTool::Zoom, "zoom_in", &words.tool_zoom),
+                            (RawTool::Hand, "hand", &words.tool_hand),
+                            (RawTool::Sampler, "sampler", &words.tool_sampler),
+                        ];
+                        for (tool, icon, word) in tools {
+                            let button =
+                                IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-tool", icon)).selected(w.tool == tool).show(ui);
+                            if clicked(&button) {
+                                actions.borrow_mut().push(Action::Tool(tool));
+                            }
                         }
-                    }
-                    let tools = [
-                        (RawTool::Zoom, "zoom_in", &words.tool_zoom),
-                        (RawTool::Hand, "hand", &words.tool_hand),
-                        (RawTool::Sampler, "sampler", &words.tool_sampler),
-                    ];
-                    for (tool, icon, word) in tools {
-                        let button =
-                            IconButton::new(IconId::new(icon)).label(word.clone()).id_salt(("raw-tool", icon)).selected(w.tool == tool).show(ui);
-                        if clicked(&button) {
-                            actions.borrow_mut().push(Action::Tool(tool));
-                        }
-                    }
-                    if w.filmstrip.len() > 1 {
-                        let grid = IconButton::new(IconId::new("grid")).label(words.grid_view.clone()).id_salt("raw-grid").selected(w.grid).show(ui);
+                        // Grid lines over the picture; the grid of raws is the filmstrip menu's Grid View.
+                        let grid = IconButton::new(IconId::new("grid"))
+                            .label(words.grid_overlay.clone())
+                            .id_salt("raw-grid")
+                            .selected(w.grid_overlay)
+                            .show(ui);
                         if clicked(&grid) {
-                            actions.borrow_mut().push(Action::Grid(!w.grid));
+                            actions.borrow_mut().push(Action::GridOverlay(!w.grid_overlay));
                         }
-                    }
+                    });
                 });
             })
             .show(ui, |ui, cx| {
@@ -1931,6 +1951,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                                     on_screen.to_screen(craft_behavior::kurbo::Point::new(x, y))
                                 });
                             }
+                            // The rail's grid over the picture, under the crop and mask marks' handles.
+                            if w.grid_overlay {
+                                let on_screen = view.view();
+                                paint_grid(&picture, size, |[x, y]| on_screen.to_screen(craft_behavior::kurbo::Point::new(x, y)));
+                            }
                             // The picked mask's gradient over the picture, while the Masks pane shows.
                             if w.pane == RawPane::Masks
                                 && let Some(shape) = w
@@ -2136,6 +2161,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 }
                 Action::Brush(brush) => self.brush = brush,
                 Action::Grid(on) => self.grid = on,
+                Action::GridOverlay(on) => self.grid_overlay = on,
                 Action::File(Footer::Load) => events.push(RawDevelopEvent::LoadSettings),
                 Action::File(_) => events.push(RawDevelopEvent::SaveSettings),
                 Action::Preferences => events.push(RawDevelopEvent::Preferences),
@@ -2775,6 +2801,32 @@ fn filmstrip_menu(
         });
     });
     asked
+}
+
+/// Grid lines over a picture `size` pixels big, square cells an eighth of its longer side, through `to_screen` (picture
+/// pixels to the screen): a hairline in the text colour over a dark one, so it reads on light and dark pictures alike.
+fn paint_grid(ui: &Ui, size: [u32; 2], to_screen: impl Fn([f64; 2]) -> egui::Pos2) {
+    let (w, h) = (f64::from(size[0].max(1)), f64::from(size[1].max(1)));
+    let step = w.max(h) / 8.0;
+    let mut lines = Vec::new();
+    let mut x = step;
+    while x < w {
+        lines.push([[x, 0.0], [x, h]]);
+        x += step;
+    }
+    let mut y = step;
+    while y < h {
+        lines.push([[0.0, y], [w, y]]);
+        y += step;
+    }
+    let painter = ui.painter();
+    let dark = ui.visuals().extreme_bg_color.gamma_multiply(0.5);
+    let light = ui.visuals().strong_text_color().gamma_multiply(0.6);
+    for [a, b] in lines {
+        let ends = [to_screen(a), to_screen(b)];
+        painter.line_segment(ends, egui::Stroke::new(2.0, dark));
+        painter.line_segment(ends, egui::Stroke::new(1.0, light));
+    }
 }
 
 /// How the picture before the settings is shown beside the edited one.

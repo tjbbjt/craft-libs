@@ -545,6 +545,8 @@ craft_ui::words! {
         brush_erase: "rawDevelop.brushErase" = "Erase";
         /// Shows every raw in a grid.
         grid_view: "rawDevelop.gridView" = "Grid";
+        /// Shows grid lines over the picture.
+        grid_overlay: "rawDevelop.gridOverlay" = "Grid Overlay";
         /// Goes back from the grid to the picture.
         filmstrip_view: "rawDevelop.filmstripView" = "Filmstrip";
         /// Merges the picked raws into one picture of wider light.

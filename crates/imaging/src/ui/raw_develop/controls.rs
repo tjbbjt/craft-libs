@@ -892,9 +892,10 @@ fn preset_word(words: &RawDevelopWords, preset: WhitePreset) -> &Label {
     }
 }
 
-/// A collapsible section whose open state is remembered under `craft_imaging.raw_develop.section.<name>`.
+/// A collapsible section whose open state is remembered under `craft_imaging.raw_develop.sections.<name>` (a key of its
+/// own since every section opens at first: a state an earlier build saved closed is not read).
 pub(super) fn section<'a>(label: &Label, name: &str, open: bool) -> Section<'a> {
-    Section::new(label.clone()).remember(SaveKey::named(format!("craft_imaging.raw_develop.section.{name}"))).initially_open(open)
+    Section::new(label.clone()).remember(SaveKey::named(format!("craft_imaging.raw_develop.sections.{name}"))).initially_open(open)
 }
 
 /// The control column: Light, Color, Effects, Curve, Color Mixer, Color Grading, Detail and Calibration sections. Each
@@ -998,37 +999,37 @@ impl<'a> RawDevelopPanel<'a> {
                     rows.table(ui, &words, COLOR_TEMPERATURE);
                     rows.table(ui, &words, PRESENCE);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::Effects, eye(DevelopSection::Effects), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::Effects, eye(DevelopSection::Effects), true, |ui, rows| {
                     rows.table(ui, &words, EFFECTS);
                     rows.vignette_style(ui, &words);
                     rows.table(ui, &words, VIGNETTE);
                     rows.table(ui, &words, GRAIN);
                     rows.glow(ui, &words);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::Curve, eye(DevelopSection::Curve), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::Curve, eye(DevelopSection::Curve), true, |ui, rows| {
                     rows.curve(ui, &words.section_curve);
                     rows.table(ui, &words, CURVE_REGIONS);
                     rows.splits(ui, &words);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::ColorMixer, eye(DevelopSection::ColorMixer), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::ColorMixer, eye(DevelopSection::ColorMixer), true, |ui, rows| {
                     mixer::color_mixer(ui, rows, &words, point_selected);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::ColorGrading, eye(DevelopSection::ColorGrading), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::ColorGrading, eye(DevelopSection::ColorGrading), true, |ui, rows| {
                     mixer::color_grading(ui, rows, &words);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::Detail, eye(DevelopSection::Detail), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::Detail, eye(DevelopSection::Detail), true, |ui, rows| {
                     if let Some(current) = demosaic {
                         rows.demosaic(ui, &words, current, denoiser.as_deref());
                     }
                     rows.table(ui, &words, DETAIL);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::Optics, eye(DevelopSection::Optics), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::Optics, eye(DevelopSection::Optics), true, |ui, rows| {
                     rows.optics(ui, &words, &lens_status);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::LensBlur, eye(DevelopSection::LensBlur), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::LensBlur, eye(DevelopSection::LensBlur), true, |ui, rows| {
                     rows.lens_blur(ui, &words);
                 });
-                develop_section(ui, &mut rows, &words, DevelopSection::Calibration, eye(DevelopSection::Calibration), false, |ui, rows| {
+                develop_section(ui, &mut rows, &words, DevelopSection::Calibration, eye(DevelopSection::Calibration), true, |ui, rows| {
                     rows.calibration(ui, &words);
                 });
             }

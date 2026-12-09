@@ -411,7 +411,8 @@ impl<'b> BodyHooks<'b> {
         end: Rect,
         line: Option<RowLine>,
     ) -> Option<CloseReason> {
-        let cross = if end_full_height(props) || line.is_some() { Align::Min } else { Align::Center };
+        let start = props.end.is_some_and(|end| end.start);
+        let cross = if end_full_height(props) || line.is_some() || start { Align::Min } else { Align::Center };
         let layout = if frame.rtl { Layout::right_to_left(cross) } else { Layout::left_to_right(cross) };
         let builder = UiBuilder::new().max_rect(end).layout(layout).scope_id(sub(frame.id, "end"));
         let mut end_ui = frame.open(ui, builder, frame.gap);

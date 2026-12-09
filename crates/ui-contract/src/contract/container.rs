@@ -691,12 +691,15 @@ pub struct EndRegion {
     /// the region's units that carry a `fit_rank` leave first, lowest rank first, until the body's units fit at their
     /// ideal widths, before any body unit narrows or leaves.
     pub fit: bool,
+    /// Whether the region's content starts at the top of the line instead of being centred on it: a full-window
+    /// dialog's side columns beside a picture, whose footer runs across under both.
+    pub start: bool,
 }
 
 impl EndRegion {
     /// An end region as high as the line, `space.gap.tight` from the body, with no rule.
     pub const fn new() -> Self {
-        EndRegion { full_height: false, gap: Gap::Tight, rule: false, fit: false }
+        EndRegion { full_height: false, gap: Gap::Tight, rule: false, fit: false, start: false }
     }
 
     /// Whether the region joins the body's fit.
@@ -708,6 +711,12 @@ impl EndRegion {
     /// Whether a rule separates the end region from the body.
     pub const fn rule(mut self, on: bool) -> Self {
         self.rule = on;
+        self
+    }
+
+    /// Whether the region's content starts at the top of the line instead of being centred on it.
+    pub const fn start(mut self, on: bool) -> Self {
+        self.start = on;
         self
     }
 
