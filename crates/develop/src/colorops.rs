@@ -15,12 +15,12 @@ fn oklab_2020() -> &'static OkLab {
 }
 
 #[inline]
-fn oklab_from_2020(rgb: [f32; 3]) -> [f32; 3] {
+pub(crate) fn oklab_from_2020(rgb: [f32; 3]) -> [f32; 3] {
     oklab_2020().from_rgb(rgb)
 }
 
 #[inline]
-fn oklab_to_2020(lab: [f32; 3]) -> [f32; 3] {
+pub(crate) fn oklab_to_2020(lab: [f32; 3]) -> [f32; 3] {
     oklab_2020().to_rgb(lab)
 }
 

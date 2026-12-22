@@ -23,6 +23,7 @@ craft-develop = { git = "https://github.com/storytold/craft-libs", rev = "<commi
 | `local_tone` | `crates/pipeline` | DNG `ProfileGainTableMap` camera local tone mapping (`LocalTone`, `apply`). |
 | `lut` | `crates/pipeline` | 3D lookup tables and the `.cube` reader. |
 | `nrc_joint` | `crates/pipeline` | Process V6+ joint-guided linear colour noise reduction (`JointNoise`, `denoise`). |
+| `optics` | `crates/pipeline` (at `6b74c302`) | Lens corrections and the geometric warp: `Warp` (the inverse map from the transformed image to the source, with manual distortion, embedded DNG `WarpRectilinear` / `WarpRectilinear2` and `FixVignetteRadial` or a lens database profile, lateral CA and vignetting gain), `reorient_lens`, automatic lateral CA (`estimate_lateral_ca`) and `defringe`. Lens database profiles come from `craft-lensdb`. |
 | `profiles` | `crates/pipeline` | Base rendering profiles (`effective`). |
 | `raster` | `crates/raster` | `Image<T>` (`Rgb32f`, `Rgba8`, `Plane`), separable blur, resampling, point sampling, morphology, and `Histogram`. |
 | `sensor` | `crates/raw` | Sensor normalization, DNG opcodes (`OpcodeList1/2/3`), Bayer (AHD/PPG/Malvar/Bilinear) & X-Trans demosaicing, highlight reconstruction, DNG colour matrices (`color`), `ProfileGainTableMap` evaluation (`gaintable`), binned preview development, and one-pass Bayer development for playback (`develop_single_pass`). |
