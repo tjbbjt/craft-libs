@@ -593,4 +593,20 @@ mod tests {
         assert!(!s.masks.iter().any(|m| m.id == next), "{next}");
         assert_eq!(next, 2);
     }
+
+    /// An embedded vignette's polynomial reads the five-element gain array it always had, and keeps a lens database's
+    /// measured attenuation as an object whose gain is the reciprocal (held to at most 20×).
+    #[test]
+    fn an_embedded_vignette_keeps_its_gain_array_or_a_measured_attenuation() {
+        let gain: VignettePolynomial = serde_json::from_value(json!([0.1, 0.0, 0.0, 0.0, 0.0])).unwrap();
+        assert_eq!(gain, VignettePolynomial::Gain([0.1, 0.0, 0.0, 0.0, 0.0]));
+        assert_eq!(serde_json::to_value(gain).unwrap(), json!([0.1, 0.0, 0.0, 0.0, 0.0]), "written back as the array");
+        let measured = VignettePolynomial::Attenuation { attenuation: [-0.5, 0.0, 0.0] };
+        assert_eq!(serde_json::from_value::<VignettePolynomial>(serde_json::to_value(measured).unwrap()).unwrap(), measured);
+        let v = |k| EmbeddedVignette { k, center: craft_crop_geom::Point::new(0.5, 0.5), radius: 1.0 };
+        assert!((v(gain).gain_at_radius_squared(1.0) - 1.1).abs() < 1e-12);
+        assert!((v(measured).gain_at_radius_squared(1.0) - 2.0).abs() < 1e-12, "attenuation 0.5 → gain 2");
+        let dark = VignettePolynomial::Attenuation { attenuation: [-0.99, 0.0, 0.0] };
+        assert!((v(dark).gain_at_radius_squared(1.0) - 1.0 / EmbeddedVignette::MIN_ATTENUATION).abs() < 1e-9, "held to 20×");
+    }
 }
