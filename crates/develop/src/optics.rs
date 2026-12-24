@@ -448,7 +448,9 @@ const CA_MAX_SHIFT: i32 = 3; // pixels
 
 /// The fitted scale is a weighted mean of displacement / radius. The
 /// displacement search and edge selection bound it even after outlier removal.
-pub(crate) fn lateral_ca_bound(w: usize, h: usize, smallest_edge: usize) -> f64 {
+/// Public because LightCraft's geometry stage, which moves later, reserves
+/// this much room for the lateral chromatic aberration shift.
+pub fn lateral_ca_bound(w: usize, h: usize, smallest_edge: usize) -> f64 {
     if w < CA_MIN_EDGE || h < CA_MIN_EDGE {
         return 0.0;
     }
