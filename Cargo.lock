@@ -3604,6 +3604,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-lensdb"
+version = "0.1.0"
+dependencies = [
+ "craft-crop-geom",
+ "craft-develop-model",
+ "craft-xml",
+ "libc",
+]
+
+[[package]]
 name = "craft-lottie"
 version = "0.1.0"
 dependencies = [
