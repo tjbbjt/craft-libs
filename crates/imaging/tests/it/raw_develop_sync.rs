@@ -24,6 +24,8 @@ use egui::{Color32, ColorImage, Key, Modifiers, Vec2};
 use serde_json::{Value, json};
 
 const IMAGE: [u32; 2] = [400, 200];
+/// The time the app says it is.
+pub(crate) const NOW: &str = "2026-12-30 09:08:07";
 pub(crate) const NAMES: [&str; 4] = ["IMG_0001.CR3", "IMG_0002.CR3", "IMG_0003.CR3", "IMG_0004.CR3"];
 
 /// A flat grey picture.
@@ -81,6 +83,10 @@ impl RawDevelopSource for Source {
 
     fn has_selection(&self) -> bool {
         false
+    }
+
+    fn local_time(&self) -> Option<String> {
+        Some(NOW.to_owned())
     }
 }
 

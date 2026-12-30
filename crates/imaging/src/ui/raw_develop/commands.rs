@@ -51,6 +51,12 @@ pub enum RawDevelopCommands {
     /// Gives every selected raw the settings of the raw last opened, or finished with Done.
     #[command(modal = "in_dialogs", label = "Apply Previous Settings")]
     ApplyPrevious,
+    /// Opens the Create Snapshot window, which keeps the shown raw's settings under a name.
+    #[command(modal = "in_dialogs", label = "Create Snapshot…", default = "Cmd+Shift+S")]
+    CreateSnapshot,
+    /// Shows the Snapshots panel in place of the settings controls.
+    #[command(modal = "in_dialogs", label = "Snapshots", kind = "toggle", default = "Shift+S")]
+    Snapshots,
     /// Opens the Save Options window, which saves the selected raws as files.
     #[command(modal = "in_dialogs", label = "Save Images…")]
     SaveImages,

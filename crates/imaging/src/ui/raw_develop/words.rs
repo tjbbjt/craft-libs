@@ -30,6 +30,18 @@ craft_ui::words! {
         load_step: "rawDevelop.loadStep" = "Load Settings";
         /// The "…" button and the settings menu it opens.
         more_settings: "rawDevelop.moreSettings" = "More image settings";
+        /// The Snapshots panel's title and its list.
+        snapshots: "rawDevelop.snapshots" = "Snapshots";
+        /// The Create Snapshot window's title and the panel's button that opens it.
+        create_snapshot: "rawDevelop.createSnapshot" = "Create Snapshot";
+        /// The name field of the Create Snapshot window.
+        snapshot_name: "rawDevelop.snapshotName" = "Name";
+        /// The settings menu's submenu of snapshots, and the history step of applying one.
+        apply_snapshot: "rawDevelop.applySnapshot" = "Apply Snapshot";
+        /// The Snapshots panel without a snapshot.
+        no_snapshots: "rawDevelop.noSnapshots" = "No snapshots of this photo";
+        /// Announced once a snapshot named {name} is created.
+        snapshot_created: template "rawDevelop.snapshotCreated" = "Created snapshot {name}";
         /// The history step of Reset to Open.
         reset_to_open: "rawDevelop.resetToOpen" = "Reset to Open";
         /// The history step of Reset to Default.

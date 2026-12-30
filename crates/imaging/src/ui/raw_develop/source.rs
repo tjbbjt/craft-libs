@@ -62,4 +62,10 @@ pub trait RawDevelopSource: Send + Sync {
 
     /// Whether the document has a selection, for the scope's region commands.
     fn has_selection(&self) -> bool;
+
+    /// The local date and time now as `yyyy-mm-dd hh:mm:ss`, the name a new snapshot is offered. `None`, the default,
+    /// offers no name.
+    fn local_time(&self) -> Option<String> {
+        None
+    }
 }

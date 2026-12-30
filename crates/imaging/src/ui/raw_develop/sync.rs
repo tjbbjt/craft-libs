@@ -27,8 +27,9 @@ use egui::Ui;
 use serde_json::Value;
 
 use super::commands::RawDevelopCommands;
+use super::snapshots;
 use super::words::RawDevelopWords;
-use crate::raw::RawDevelopSettings;
+use crate::raw::{RawDevelopSettings, RawSnapshot};
 
 /// The settings fields a pick names, by their serde names.
 pub(super) type Fields = BTreeSet<&'static str>;
@@ -355,8 +356,9 @@ const MENU: &[Option<RawDevelopCommands>] = &[
     Some(RawDevelopCommands::PasteSettings),
 ];
 
-/// The settings menu's rows: each fires its command, which shows its label, key and enabled state.
-fn menu_rows(ui: &mut Ui) {
+/// The settings menu's rows: each fires its command, which shows its label, key and enabled state. The last ones are the
+/// snapshots'; the place of the one picked in Apply Snapshot.
+fn menu_rows(ui: &mut Ui, snapshots: &[RawSnapshot], words: &RawDevelopWords) -> Option<usize> {
     for row in MENU {
         match row {
             Some(command) => {
@@ -367,16 +369,24 @@ fn menu_rows(ui: &mut Ui) {
             }
         }
     }
+    snapshots::menu_rows(ui, snapshots, words)
 }
 
-/// The "…" button, More image settings, and the settings menu it opens.
-pub(super) fn settings_button(ui: &mut Ui, words: &RawDevelopWords) {
+/// The "…" button, More image settings, and the settings menu it opens. The place of the snapshot picked in its Apply
+/// Snapshot.
+pub(super) fn settings_button(ui: &mut Ui, snapshots: &[RawSnapshot], words: &RawDevelopWords) -> Option<usize> {
     let button = IconButton::new(IconId::new("more"))
         .label(words.more_settings.clone())
         .tooltip(words.more_settings.clone())
         .id_salt("settings-menu")
         .show(ui);
-    Menu::new(words.more_settings.clone()).opened_by(&button, Trigger::Press).show(ui, |ui, _| menu_rows(ui));
+    let mut picked = None;
+    Menu::new(words.more_settings.clone()).opened_by(&button, Trigger::Press).show(ui, |ui, _| {
+        if let Some(at) = menu_rows(ui, snapshots, words) {
+            picked = Some(at);
+        }
+    });
+    picked
 }
 
 /// The settings rows of the filmstrip's right-click menu, in the reference application's order: the copy rows, then

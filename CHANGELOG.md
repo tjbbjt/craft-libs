@@ -31,6 +31,15 @@ All crates share the workspace version. See [the versioning policy](docs/version
 - The buttons of a dialog keep their size when a message appears in the footer. After a refused Apply in the
   preferences window, OK, Cancel and Apply were not painted and took no clicks.
 
+### craft-imaging: RAW Develop snapshots
+
+- RAW Develop keeps snapshots of a raw being opened: Create Snapshot (Cmd/Ctrl+Shift+S, and in the settings menu) keeps
+  every setting under a name, and the Snapshots panel (Shift+S) and the menu's Apply Snapshot give the raw a snapshot's
+  settings as one history step. A tile carries its photo's snapshots (`RawFilmItem::snapshots`, `RawSnapshot`); the app
+  fills them as the photo opens and keeps them with its settings. The automation fields are `createSnapshot`,
+  `applySnapshot` and `snapshotsPanel`.
+- `RawDevelopSource::local_time` gives the name a new snapshot is offered. Its default offers none.
+
 ### craft-ui-contract: the window under a point after a user move that follows a raise or a sent size
 
 - A focused window shown inside a deferred window's pass is listed in front of a window raised over it as soon as the

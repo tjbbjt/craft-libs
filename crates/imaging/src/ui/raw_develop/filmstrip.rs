@@ -23,7 +23,7 @@ use craft_ui::runtime::memory::{SaveKey, run_value, set_run_value};
 use super::commands::RawDevelopCommands;
 use super::grid::{RawFilmMeta, RawLabel, StripOrientation};
 use super::words::RawDevelopWords;
-use crate::raw::{Demosaic, RawDevelopSettings};
+use crate::raw::{Demosaic, RawDevelopSettings, RawSnapshot};
 
 /// The run slot of whether Shift or Cmd/Ctrl was held at the last tile press, until its release.
 const PRESS_KEY: SaveKey = SaveKey::new("craft_imaging.raw_develop.filmstrip_press");
@@ -59,6 +59,9 @@ pub struct RawFilmItem {
     /// The raw's default settings, which Reset to Default gives it (the app's defaults for raws, without the raw's
     /// sidecar). `None`: the settings' defaults.
     pub defaults: Option<RawDevelopSettings>,
+    /// The photo's snapshots, oldest first: the ones it opens with, then those created in the window. The app keeps
+    /// them with the photo's settings.
+    pub snapshots: Vec<RawSnapshot>,
 }
 
 impl RawFilmItem {
@@ -76,6 +79,7 @@ impl RawFilmItem {
             settings: None,
             demosaic: None,
             defaults: None,
+            snapshots: Vec::new(),
         }
     }
 
@@ -90,6 +94,13 @@ impl RawFilmItem {
     #[must_use]
     pub fn settings(mut self, settings: RawDevelopSettings) -> Self {
         self.settings = Some(settings);
+        self
+    }
+
+    /// Sets the snapshots the raw opens with.
+    #[must_use]
+    pub fn snapshots(mut self, snapshots: Vec<RawSnapshot>) -> Self {
+        self.snapshots = snapshots;
         self
     }
 

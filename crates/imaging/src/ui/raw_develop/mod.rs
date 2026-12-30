@@ -22,6 +22,7 @@ mod mixer;
 mod preview;
 mod save_images;
 pub(crate) mod scopes;
+mod snapshots;
 mod source;
 #[cfg(feature = "suite")]
 pub(crate) mod stories;
@@ -69,8 +70,8 @@ pub use words::RawDevelopWords;
 
 pub use craft_develop_model::SettingsGroup;
 
-pub use crate::raw::Demosaic;
 use crate::raw::RawDevelopSettings;
+pub use crate::raw::{Demosaic, RawSnapshot};
 use crate::save_images::{NameInput, SaveDestination, SaveFormat, SaveImagesOptions, SavePreset};
 use crate::ui::live_preview::settings_hash;
 use crate::ui::scopes::{ClippingDiagnostic, ClippingMode, ScopeCommand, ScopePanel, ScopePanelState, ScopeSettings};
@@ -379,6 +380,12 @@ enum Action {
     Settings(RawDevelopCommands),
     /// The Synchronize or Copy Edit Settings window's OK or Copy, with the fields it ticked.
     Picked(sync::Purpose, sync::Fields),
+    /// The Create Snapshot window's command or the panel's button.
+    NameSnapshot,
+    /// The Create Snapshot window's OK, with the name.
+    CreateSnapshot(String),
+    /// A snapshot picked in the panel or in Apply Snapshot, by its place.
+    ApplySnapshot(usize),
     /// A Save Images command: the button, a menu row of Save Image.
     Save(RawDevelopCommands),
     /// The Save Options window's Save, with its options.
@@ -405,6 +412,11 @@ enum Action {
 /// [`remember_previous`](Self::remember_previous) kept), Sync Settings (⌥S, the ticked groups of the shown raw onto the
 /// others), Copy Edit Settings (⌘C, every group), Copy Selected Edit Settings (⌥⌘C, the ticked groups) and Paste Edit
 /// Settings (⌘V). A row that would change nothing is disabled.
+///
+/// Snapshots, of raws being opened: Create Snapshot (⇧⌘S, the settings menu, or the panel's button) asks for a name and
+/// keeps every setting of the shown raw under it; the Snapshots panel (⇧S) takes the controls' place and lists them, and
+/// a click on one, or its row in the menu's Apply Snapshot, gives the raw its settings as one history step. A tile
+/// carries its photo's snapshots ([`RawFilmItem::snapshots`]), and [`items`](Self::items) has the ones to keep on Done.
 ///
 /// Save Images (the button beside the "…", and the filmstrip's right-click menu › Save Image) saves the selected raws as
 /// files, in the background, while the window stays open: Save Image… opens the Save Options window, Save as DNG and
@@ -448,6 +460,13 @@ pub struct RawDevelopWorkspace {
     save_formats: Vec<SaveFormat>,
     /// What the file names read from each raw.
     save_inputs: Vec<NameInput>,
+    /// The Snapshots panel shows in place of the settings controls.
+    snapshots_open: bool,
+    /// The snapshot created or applied last, by its place among the shown raw's: the panel marks it while the settings
+    /// are its.
+    snapshot: Option<usize>,
+    /// The open Create Snapshot window.
+    naming: Option<snapshots::Naming>,
     /// The open Save Options window.
     saving: Option<save_images::SaveWindow>,
     /// How far the running Save Images has got.
@@ -517,6 +536,9 @@ impl RawDevelopWorkspace {
             copied: None,
             save_formats: open.save_formats,
             save_inputs: open.save_inputs,
+            snapshots_open: false,
+            snapshot: None,
+            naming: None,
             saving: None,
             save_progress: None,
             batch: None,
@@ -658,6 +680,8 @@ impl RawDevelopWorkspace {
             (RawDevelopCommands::ShowBefore, checked(self.before)),
             (RawDevelopCommands::Reject, checked(shown.is_some_and(|item| item.rejected)).enabled(marks)),
             (RawDevelopCommands::MarkForDeletion, checked(shown.is_some_and(|item| item.delete)).enabled(marks)),
+            (RawDevelopCommands::CreateSnapshot, CommandState::new().enabled(self.keeps_snapshots())),
+            (RawDevelopCommands::Snapshots, checked(self.snapshots_open).enabled(self.keeps_snapshots())),
             (RawDevelopCommands::GridView, checked(browse.grid).enabled(strip)),
             (RawDevelopCommands::FilmstripHorizontal, checked(browse.orientation == StripOrientation::Horizontal).enabled(strip)),
             (RawDevelopCommands::FilmstripVertical, checked(browse.orientation == StripOrientation::Vertical).enabled(strip)),
@@ -712,6 +736,78 @@ impl RawDevelopWorkspace {
         self.current = current;
         self.selected = Selection::single(current);
         self.diagnostic = None;
+        self.snapshot = None;
+        self.naming = None;
+    }
+
+    /// Whether the shown picture can have snapshots: a raw being opened with its tile, which keeps them. A filter has no
+    /// photo to keep them with.
+    fn keeps_snapshots(&self) -> bool {
+        self.target == RawTarget::OpenRaw && self.current < self.filmstrip.len()
+    }
+
+    /// The shown raw's snapshots, oldest first.
+    pub fn snapshots(&self) -> &[RawSnapshot] {
+        self.filmstrip.get(self.current).map_or(&[], |item| &item.snapshots)
+    }
+
+    /// The snapshot created or applied last, while the settings are still the ones it holds.
+    fn marked_snapshot(&self) -> Option<usize> {
+        self.snapshot.filter(|at| self.snapshots().get(*at).is_some_and(|snapshot| snapshot.settings == self.settings))
+    }
+
+    /// Runs a snapshots command: the panel opens or closes, and Create Snapshot asks for its window.
+    fn run_snapshots(&mut self, command: RawDevelopCommands) -> Option<Action> {
+        if command == RawDevelopCommands::Snapshots && self.keeps_snapshots() {
+            self.snapshots_open = !self.snapshots_open;
+        }
+        (command == RawDevelopCommands::CreateSnapshot).then_some(Action::NameSnapshot)
+    }
+
+    /// Shows the open Create Snapshot window; its OK asks for the snapshot.
+    fn show_naming(&mut self, ui: &mut Ui, words: &RawDevelopWords, common: &CommonWords) -> Option<Action> {
+        let ended = snapshots::show_window(ui, self.naming.as_mut()?, words, common)?;
+        self.naming = None;
+        match ended {
+            snapshots::Named::Accept(name) => Some(Action::CreateSnapshot(name)),
+            snapshots::Named::Cancel => None,
+        }
+    }
+
+    /// Opens the Create Snapshot window with the date and time as the name.
+    fn name_snapshot(&mut self, source: &dyn RawDevelopSource) {
+        if self.keeps_snapshots() {
+            self.naming = Some(snapshots::Naming { name: source.local_time().unwrap_or_default() });
+        }
+    }
+
+    /// Keeps the shown raw's settings under `name`, after its other snapshots, and marks the new one.
+    fn create_snapshot(&mut self, name: String) {
+        let snapshot = RawSnapshot::new(name, self.settings.clone());
+        if !self.keeps_snapshots() {
+            return;
+        }
+        if let Some(item) = self.filmstrip.get_mut(self.current) {
+            self.snapshot = Some(item.snapshots.len());
+            item.snapshots.push(snapshot);
+        }
+    }
+
+    /// Gives the shown raw the settings of its snapshot `at` as one history step. The other selected raws keep theirs:
+    /// a snapshot is one photo's. Refused without such a snapshot, or when its settings fail their checks.
+    fn apply_snapshot(&mut self, at: usize, words: &RawDevelopWords) -> Result<(), String> {
+        let count = self.snapshots().len();
+        let next = self.snapshots().get(at).map(|snapshot| snapshot.settings.clone());
+        let next = next.ok_or_else(|| format!("no snapshot at place {at}: the photo has {count}"))?;
+        // A curve the raw opened with comes back as it was.
+        if next.validate_changes(&self.opened_of(self.current)).is_err() {
+            next.validate_changes(&self.settings)?;
+        }
+        if next != self.settings {
+            self.apply_changes(vec![(self.current, next)], Arc::from(words.apply_snapshot.as_str()));
+        }
+        self.snapshot = Some(at);
+        Ok(())
     }
 
     /// The filmstrip's tiles; their `settings` are the ones they came with ([`item_settings`](Self::item_settings) has
@@ -1093,6 +1189,11 @@ struct Checkpoint {
     selected: Selection<usize>,
     demosaic: Option<Demosaic>,
     demosaics: Vec<Option<Demosaic>>,
+    /// Each tile's snapshots, the marked one, and the panel and window.
+    snapshots: Vec<Vec<RawSnapshot>>,
+    snapshot: Option<usize>,
+    snapshots_open: bool,
+    naming: Option<snapshots::Naming>,
     /// Each tile's stars, label, reject and delete marks.
     marks: Vec<(u8, Option<RawLabel>, bool, bool)>,
     browse: Option<RawBrowse>,
@@ -1117,6 +1218,10 @@ impl Checkpoint {
             selected: w.selected.clone(),
             demosaic: w.demosaic,
             demosaics: w.filmstrip.iter().map(|item| item.demosaic).collect(),
+            snapshots: w.filmstrip.iter().map(|item| item.snapshots.clone()).collect(),
+            snapshot: w.snapshot,
+            snapshots_open: w.snapshots_open,
+            naming: w.naming.clone(),
             marks: w.filmstrip.iter().map(|item| (item.rating, item.label, item.rejected, item.delete)).collect(),
             browse: w.browse.clone(),
             before: w.before,
@@ -1141,6 +1246,10 @@ impl Checkpoint {
         for (item, demosaic) in w.filmstrip.iter_mut().zip(self.demosaics) {
             item.demosaic = demosaic;
         }
+        for (item, snapshots) in w.filmstrip.iter_mut().zip(self.snapshots) {
+            item.snapshots = snapshots;
+        }
+        (w.snapshot, w.snapshots_open, w.naming) = (self.snapshot, self.snapshots_open, self.naming);
         for (item, marks) in w.filmstrip.iter_mut().zip(self.marks) {
             (item.rating, item.label, item.rejected, item.delete) = marks;
         }
@@ -1228,13 +1337,21 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 let original = w.original.clone();
                 let (before, floating_now) = (w.shows_before(), w.floating);
                 let (at, has_selection) = (w.hover, source.has_selection());
+                let snapshots = w.snapshots().to_vec();
+                let (keeps_snapshots, marked) = (w.keeps_snapshots(), w.marked_snapshot());
+                let snapshots_open = keeps_snapshots && w.snapshots_open;
                 let (offers_save, save_on, progress) = (!w.save_formats.is_empty(), w.save_enabled(RawDevelopCommands::SaveImages), w.save_progress);
                 FullWindowSide::new(words.settings.clone()).headerless().unscrolled().fill_rest().show(ui, |ui, _| {
                     Row::new().show(ui, |ui, _| {
                         if offers_save && save_images::save_button(ui, &save_words, save_on) {
                             actions.borrow_mut().push(Action::Save(RawDevelopCommands::SaveImages));
                         }
-                        sync::settings_button(ui, &words);
+                        if keeps_snapshots {
+                            ToggleButton::command(RawDevelopCommands::Snapshots).size(ControlSize::Sm).show(ui);
+                        }
+                        if let Some(at) = sync::settings_button(ui, &snapshots, &words) {
+                            actions.borrow_mut().push(Action::ApplySnapshot(at));
+                        }
                     });
                     if let Some(progress) = progress
                         && save_images::progress_row(ui, progress, &save_words)
@@ -1263,6 +1380,16 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                         });
                         actions.borrow_mut().extend(strip.edit.events.into_iter().map(|event| Action::Edit(Box::new(event))));
                     }
+                    w.floating = floating;
+                    // The panel takes the controls' place.
+                    if snapshots_open {
+                        match snapshots::panel(ui, &snapshots, marked, &words) {
+                            Some(snapshots::Pick::Create) => actions.borrow_mut().push(Action::NameSnapshot),
+                            Some(snapshots::Pick::Apply(at)) => actions.borrow_mut().push(Action::ApplySnapshot(at)),
+                            None => {}
+                        }
+                        return;
+                    }
                     // Scroll only the controls so the docked histogram stays in view. The wheel and a trackpad scroll
                     // them and never move a value, focused or not (photocraft#23834).
                     let controls = Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| {
@@ -1288,7 +1415,6 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             queued.push(Action::Demosaic(next));
                         }
                     }
-                    w.floating = floating;
                 });
             })
             .show(ui, |ui, cx| {
@@ -1315,6 +1441,7 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                             actions.borrow_mut().push(Action::Mark(mark));
                         }
                         w.run_browse(command);
+                        actions.borrow_mut().extend(w.run_snapshots(command));
                     }
                     match (command, fired.phase) {
                         (RawDevelopCommands::Before, FirePhase::Press) => w.held_before = true,
@@ -1593,6 +1720,9 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     }
                 }
 
+                // The Create Snapshot window, over the workspace.
+                actions.borrow_mut().extend(w.show_naming(ui, &words, &common));
+
                 // The Save Options window, over the workspace.
                 let first = w.targets().first().and_then(|index| w.save_inputs.get(*index)).cloned();
                 let formats = w.save_formats.clone();
@@ -1623,6 +1753,16 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                 Action::Show(index) => events.push(RawDevelopEvent::Show(index)),
                 Action::Settings(command) => self.run_settings(&ctx, command, &words),
                 Action::Picked(purpose, fields) => self.take_picked(&ctx, purpose, fields, &words),
+                Action::NameSnapshot => self.name_snapshot(source),
+                Action::CreateSnapshot(name) => {
+                    announce(&ctx, words.snapshot_created.fill(&[("name", name.as_str())]), Politeness::Polite);
+                    self.create_snapshot(name);
+                }
+                Action::ApplySnapshot(at) => {
+                    if let Err(refusal) = self.apply_snapshot(at, &words) {
+                        self.status = Some(Label::from(refusal));
+                    }
+                }
                 Action::Save(command) => self.run_save(&ctx, command),
                 Action::Saved(options) => self.start_save(&ctx, options, true),
                 Action::StopSaving => events.push(RawDevelopEvent::StopSaving),
@@ -1716,6 +1856,11 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
             map.insert("settingsMenu".to_owned(), serde_json::Value::Object(menu));
             let copied = self.copied.as_ref().map_or(serde_json::Value::Null, |copied| serde_json::Value::from(sync::group_names(&copied.fields)));
             map.insert("copiedGroups".to_owned(), copied);
+            if self.keeps_snapshots() {
+                map.insert("snapshotsPanel".to_owned(), serde_json::Value::Bool(self.snapshots_open));
+                map.insert("snapshots".to_owned(), self.snapshots().iter().map(|snapshot| serde_json::Value::from(snapshot.name.as_str())).collect());
+                map.insert("snapshot".to_owned(), serde_json::to_value(self.marked_snapshot()).unwrap_or(serde_json::Value::Null));
+            }
             if !self.save_formats.is_empty() {
                 map.insert("saveImages".to_owned(), self.save_fields());
             }
@@ -1791,6 +1936,27 @@ impl FullWindowWorkspace for RawDevelopWorkspace {
                     self.queued.push(RawDevelopEvent::Show(index));
                 }
                 Ok(())
+            }
+            "snapshotsPanel" | "createSnapshot" | "applySnapshot" if !self.keeps_snapshots() => Err(FieldRefusal::Inactive.message(field)),
+            "snapshotsPanel" => {
+                self.snapshots_open = flag(field, &value)?;
+                Ok(())
+            }
+            // The name, or `true` for the name the window offers.
+            "createSnapshot" => {
+                let name = match &value {
+                    serde_json::Value::Bool(false) => return Ok(()),
+                    serde_json::Value::Bool(true) => source.local_time(),
+                    value => value.as_str().and_then(snapshots::given_name),
+                };
+                self.create_snapshot(name.ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?);
+                Ok(())
+            }
+            "applySnapshot" => {
+                // A whole number written 4.0 is one too.
+                let at = value.as_f64().filter(|at| at.fract() == 0.0 && *at >= 0.0).map(|at| at as usize);
+                let at = at.ok_or_else(|| FieldRefusal::Rejects(&value).message(field))?;
+                self.apply_snapshot(at, &words)
             }
             "view" => self.set_view(&value),
             _ if SAVE_FIELDS.contains(&field) => self.set_save_field(ctx, field, value),

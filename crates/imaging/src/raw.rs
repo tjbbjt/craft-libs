@@ -44,6 +44,24 @@ pub enum Demosaic {
     Bilinear,
 }
 
+/// All of a photo's settings, kept under a name: a snapshot of RAW Develop.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct RawSnapshot {
+    /// The name given in the Create Snapshot window.
+    pub name: String,
+    /// Every setting as it was.
+    pub settings: RawDevelopSettings,
+}
+
+impl RawSnapshot {
+    /// `settings` kept under `name`.
+    pub fn new(name: impl Into<String>, settings: RawDevelopSettings) -> Self {
+        Self { name: name.into(), settings }
+    }
+}
+
 /// The settings the RAW Develop workspace edits and the develop reads: the field set and serde names of PhotoCraft's
 /// `CameraRaw`, without its three develop inputs (`seed`, `pixel_scale`, `encoding_gamma`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
